@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hadar"
+version = "0.0.0"
+description = "Project Hadar — living-world RPG simulation engine"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+include = ["hadar*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers -m 'not slow'"
+markers = [
+    "slow: long-running smoke that gates a phase-exit criterion. Excluded from the default `pytest tests/` run; MANDATORY via `pytest -m slow` before merging any phase-exit work. Each marked test's file carries a comment explaining what criterion it gates — do NOT strip the marker without re-reading that comment.",
+]
