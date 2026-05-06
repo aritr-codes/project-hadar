@@ -202,11 +202,6 @@ D082 trigger watch:
    v1 (cross-observer) OR construction/repair (physical history) OR
    Gate 1 (infra unblock).
 
-2. **OR**: GitHub repo population. User created
-   `https://github.com/aritr-codes/project-hadar.git` (currently empty).
-   Repo not yet initialized locally. Initial population should be a
-   clean import, not a force-push of any prior history.
-
 Default to scope consult unless redirected.
 
 ## Decisions Made This Session
@@ -283,9 +278,19 @@ evidence; verdicts unchanged. `hadar/sim/belief.py` is the only new
 production file. Spec at `D082_SPEC_DRAFT.md` v3 + DECISIONS.md
 D082 entry are the authoritative contract.
 
-## GitHub repo
+## GitHub repo (verified state, end of session)
 
-User created `https://github.com/aritr-codes/project-hadar.git`. Repo
-currently empty (green). Local repo not yet `git init`'d (per CLAUDE.md
-"Is a git repository: false" at session start). Population deferred
-to next session OR same-session immediate task.
+- remote: `https://github.com/aritr-codes/project-hadar.git`
+- branch: `main` tracking `origin/main` (up to date)
+- commit: `55fd456` — "Initial import — Project HADAR through D082 (Belief v1)"
+- 123 files / 40798 insertions in initial import.
+- Co-authored: Claude Opus 4.7 (1M context).
+- Author identity: pre-existing global git config (`aritr-codes` /
+  `retr0.lucxv03@gmail.com`); no git config mutation by harness.
+- A docs-only closeout cleanup commit follows (D082 spec/HANDOFF
+  alignment to verified GitHub state).
+
+`.gitignore` covers `.venv/`, `.vscode/`, `.claude/`, `drafts/`,
+build/dist artifacts, and OS noise. `data/raw/` and `data/seeds/`
+tracked but currently empty; CSV reference data lives under
+`world_building_ideas/`.
