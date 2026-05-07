@@ -119,22 +119,29 @@ def _apply_commands(world: World, cmds):
 # ===========================================================================
 
 
-def test_belief_record_is_frozen_with_seven_fields():
+def test_belief_record_is_frozen_with_eleven_fields():
+    """D083 v3 amendment: BeliefRecord has 7 D082 + 4 D083 provenance fields."""
     rec = BeliefRecord(
         about_event_id=42, formed_at_tick=10, confidence=5000,
         known_aspects=(ASPECT_EVENT_KIND, ASPECT_LOCATION),
         attribution_override=None,
         attribution_rule=ATTRIBUTION_RULE_MOST_RECENT_SAME_KIND,
         interpretation_version=0,
+        source_class="first_hand",
+        source_observer=None,
+        hop_count=0,
+        about_event_kind="died",
     )
-    # Frozen — assignment raises FrozenInstanceError.
     with pytest.raises(Exception):
         rec.confidence = 6000  # type: ignore[misc]
     field_names = {f for f in BeliefRecord.__dataclass_fields__}
     assert field_names == {
+        # D082 fields
         "about_event_id", "formed_at_tick", "confidence",
         "known_aspects", "attribution_override",
         "attribution_rule", "interpretation_version",
+        # D083 provenance fields
+        "source_class", "source_observer", "hop_count", "about_event_kind",
     }
 
 
@@ -152,6 +159,8 @@ def test_belief_key_distinct_from_event_id_int_space():
         known_aspects=(), attribution_override=None,
         attribution_rule=ATTRIBUTION_RULE_MOST_RECENT_SAME_KIND,
         interpretation_version=0,
+        source_class="first_hand", source_observer=None,
+        hop_count=0, about_event_kind="died",
     )
     obs = EntityHandle(id=7, generation=0)
     key = belief_key(rec, obs)
@@ -174,6 +183,8 @@ def test_belief_record_attribution_rule_is_locked_v1_string():
         known_aspects=(), attribution_override=None,
         attribution_rule=ATTRIBUTION_RULE_MOST_RECENT_SAME_KIND,
         interpretation_version=0,
+        source_class="first_hand", source_observer=None,
+        hop_count=0, about_event_kind="died",
     )
     assert rec.attribution_rule == "MOST_RECENT_SAME_KIND"
     assert ATTRIBUTION_RULE_MOST_RECENT_SAME_KIND == "MOST_RECENT_SAME_KIND"
@@ -738,7 +749,8 @@ def test_belief_formation_no_world_mutation_outside_commands():
 
 
 def _belief(
-    *, about: int, conf: int, tick: int, override: Optional[EntityHandle] = None
+    *, about: int, conf: int, tick: int, override: Optional[EntityHandle] = None,
+    kind: str = "died",
 ) -> BeliefRecord:
     return BeliefRecord(
         about_event_id=about, formed_at_tick=tick, confidence=conf,
@@ -746,6 +758,8 @@ def _belief(
         attribution_override=override,
         attribution_rule=ATTRIBUTION_RULE_MOST_RECENT_SAME_KIND,
         interpretation_version=0,
+        source_class="first_hand", source_observer=None,
+        hop_count=0, about_event_kind=kind,
     )
 
 
@@ -894,7 +908,10 @@ def test_belief_index_not_read_by_other_production_modules():
     must not read BeliefIndex (no behavior leak).
     """
     sim_dir = Path(__file__).parent.parent / "hadar" / "sim"
-    allowed_files = {"belief.py", "__init__.py"}
+    # D083 v3 amendment: testimony.py is the second permitted consumer of
+    # BeliefIndex / BeliefRecord (writes second-hand records on listeners).
+    # Adding a third file requires a new D-decision (Trigger D083-N analog).
+    allowed_files = {"belief.py", "testimony.py", "__init__.py"}
     for path in sim_dir.glob("*.py"):
         if path.name in allowed_files:
             continue

@@ -1,31 +1,37 @@
 """D082: Belief v1 (D036 v0) — observer-relative interpretation index.
+D083: Testimony v1 (D037 v1) extension — provenance fields + shared pruning.
 
 Authoritative spec: ``D082_SPEC_DRAFT.md`` v3 (Codex GREEN-LIGHT v3, thread
-``019df8b4-ab35-7202-9dc0-ee19cac5d150``).
+``019df8b4-ab35-7202-9dc0-ee19cac5d150``) for D082 base. ``D083_SPEC_DRAFT.md``
+v3 (Codex GREEN-LIGHT v3, thread ``019dfc07-6af9-7dd0-b351-6af72e2ec386``) for
+the controlled D082 amendment + D083 testimony module.
 
 Witness = perception (mask-gated facts).
 Belief = interpretation (may diverge from objective truth).
+Testimony = second-hand belief from speaker (D083).
 
-v1 produces ONE class of structural divergence — attribution under partial
-observation — through ONE locked deterministic rule
-(``MOST_RECENT_SAME_KIND``).
+D082 v1 produces ONE class of structural divergence — attribution under partial
+observation — through ONE locked deterministic rule (``MOST_RECENT_SAME_KIND``).
+D083 v1 propagates first-hand belief to listeners via second-hand BeliefRecord.
 
 Hard constraints (locked):
   * Input ONLY from D081 ``WitnessRecord``s, ONLY through ``read_belief_inputs``.
   * Source kinds = the 6 D081 kinds.
-  * NO D080/D078 events. NO testimony. NO rumor. NO cross-site spread.
+  * NO D080/D078 events. NO rumor (multi-hop reserved for D08X). NO cross-site spread.
   * NO INTENT reads. NO behavior reads. Belief is index-only.
   * NO Belief data in D076/D078/D079/D080 causal walks.
-  * Gate 1 untouched. Belief locality is gated by WitnessLog mask geometry
-    alone (Chebyshev distance vs ``Senses.sight_radius``). No
-    ``settlement_query`` import.
+  * Gate 1 untouched.
   * Belief NEVER becomes objective truth, NEVER mirrors event payload, NEVER
     leaks mask-hidden aspects.
 
-One-tick lag: per ``hadar/tick.py:_run_phase`` snapshot semantics, all systems
-in a phase run on phase-start state and commits apply afterward in declared
-order. ``BeliefFormationSystem`` at tick T cannot see ``PerceptionSystem``'s
-tick-T witness writes; belief lags witness by exactly one tick.
+D083 amendment summary:
+  * BeliefRecord 7 → 11 fields (source_class, source_observer, hop_count, about_event_kind).
+  * Pruning extracted to module-level ``prune_belief_index`` function (shared with
+    TestimonySystem).
+  * Source-class-aware drop ordering: malformed → second-hand → first-hand. Within
+    a rank, ``_drop_key`` order applies.
+  * BeliefFormationSystem upgrades existing second-hand record with same BeliefKey
+    on first-hand formation (cleanly replaces; no audit metadata preserved).
 """
 
 from dataclasses import dataclass
@@ -59,14 +65,19 @@ from .perception_system import (
 # Constants
 # ---------------------------------------------------------------------------
 
-#: Cap on BeliefRecords retained per observer. Matches D081 witness cap; the
-#: two caps are independent (one observer can hold 64 witness records AND 64
-#: belief records).
+#: Cap on BeliefRecords retained per observer. Matches D081 witness cap.
 BELIEF_MAX_RECORDS_PER_OBSERVER: int = 64
 
 #: Locked v1 attribution rule id, written into every BeliefRecord.
 #: Adding a second rule reopens D082 (re-open trigger F).
 ATTRIBUTION_RULE_MOST_RECENT_SAME_KIND: str = "MOST_RECENT_SAME_KIND"
+
+#: Locked v1 source_class values (D083 amendment).
+SOURCE_CLASS_FIRST_HAND: str = "first_hand"
+SOURCE_CLASS_SECOND_HAND: str = "second_hand"
+
+#: D083: at most this many second-hand BeliefRecords per observer.
+TESTIMONY_SECOND_HAND_QUOTA: int = 16
 
 
 # ---------------------------------------------------------------------------
@@ -124,9 +135,6 @@ def read_belief_inputs(world, record: WitnessRecord) -> BeliefInputs:
 
     actor_kind: Optional[str] = None
     if ASPECT_ACTOR_KIND in aspects:
-        # Resolve species via SpeciesId, not specific identity. Mirrors
-        # narrate logic. SpeciesId is declared in BeliefFormationSystem.reads
-        # for honest contract reflection of this transitive component access.
         if event.actor is not None:
             sid = world.get_component(event.actor, SpeciesId)
             actor_kind = sid.name if sid else "unknown"
@@ -147,20 +155,13 @@ def read_belief_inputs(world, record: WitnessRecord) -> BeliefInputs:
 
 
 # ---------------------------------------------------------------------------
-# Identity (Codex amendments #1 + spec-pass #2 — typed, non-int)
+# Identity (typed, structurally non-int)
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class BeliefKey:
-    """Typed identity of a BeliefRecord.
-
-    Structurally non-int — cannot be silently inserted into a
-    ``tuple[int, ...]`` ledger cause field. The type system rejects assignment
-    of ``BeliefKey`` to ``int`` / ``Optional[int]`` / ``tuple[int, ...]``,
-    enforcing the witness-vs-belief id-space separation at the type boundary
-    rather than by convention.
-    """
+    """Typed identity of a BeliefRecord. Structurally non-int."""
 
     observer: EntityHandle
     about_event_id: int
@@ -177,7 +178,7 @@ def belief_key(record: "BeliefRecord", observer: EntityHandle) -> BeliefKey:
 
 
 # ---------------------------------------------------------------------------
-# Components
+# Components — BeliefRecord (D083 v3: 11 fields)
 # ---------------------------------------------------------------------------
 
 
@@ -185,38 +186,192 @@ def belief_key(record: "BeliefRecord", observer: EntityHandle) -> BeliefKey:
 class BeliefRecord:
     """One observer's interpretation of one witnessed event.
 
-    Identity is ``BeliefKey(observer, about_event_id, interpretation_version)``
-    — a typed value DISTINCT from ``event_id: int``. Causal walkers cannot
-    confuse a BeliefRecord with the underlying ledger Event because
-    ``BeliefKey`` is not assignment-compatible with ``int``.
+    Identity: ``BeliefKey(observer, about_event_id, interpretation_version)``.
 
-    Naming discipline: the field is ``about_event_id`` (with the ``about_``
-    prefix), NEVER plain ``event_id``, to prevent grep/refactor-time collapse
-    with ledger event_ids (re-open trigger V).
+    D082 fields (7): about_event_id, formed_at_tick, confidence, known_aspects,
+                     attribution_override, attribution_rule, interpretation_version.
+    D083 fields (4): source_class, source_observer, hop_count, about_event_kind.
+
+    Naming discipline:
+      ``about_event_id`` (NEVER plain ``event_id``) — re-open trigger V.
+      ``about_event_kind`` (NEVER plain ``event_kind``) — re-open trigger V extended.
     """
 
-    about_event_id: int                         # back-reference, NOT a causal link
+    # D082 fields
+    about_event_id: int                          # back-reference, NOT a causal link
     formed_at_tick: int
-    confidence: int                             # 0..10000, derived from witness confidence
-    known_aspects: tuple[str, ...]              # observer-visible aspects at formation
-    attribution_override: Optional[EntityHandle]  # belief's interpretation, may diverge
-    attribution_rule: str                       # locked rule id; v1: MOST_RECENT_SAME_KIND
-    interpretation_version: int                 # 0 in v1; reserved for re-interpretation
+    confidence: int                              # 0..10000
+    known_aspects: tuple[str, ...]               # observer-visible aspects at formation
+    attribution_override: Optional[EntityHandle]  # interpretation; may diverge from truth
+    attribution_rule: str                        # locked v1: MOST_RECENT_SAME_KIND
+    interpretation_version: int                  # 0 in v1; reserved for re-interpretation
+
+    # D083 provenance fields (amendment v3)
+    source_class: str                            # locked v1: "first_hand" | "second_hand"
+    source_observer: Optional[EntityHandle]      # speaker if second_hand else None
+    hop_count: int                               # 0 first_hand, 1 second_hand; >1 banned in v1
+    about_event_kind: str                        # mask-visible kind at formation
 
 
 @dataclass(frozen=True, slots=True)
 class BeliefIndex:
-    """Per-observer index of beliefs. Stored as a component on the observer.
-
-    NEVER stored as ledger events. Walks distinguish 'objective ledger event'
-    from 'belief about an event' STRUCTURALLY:
-      * BeliefRecords live in components; ledger Events live in the Ledger.
-      * BeliefKey is a frozen dataclass; event_id is ``int``. The two id
-        spaces cannot collide because BeliefKey is not assignment-compatible
-        with ``int``.
-    """
+    """Per-observer index of beliefs. Stored as a component on the observer."""
 
     records: tuple[BeliefRecord, ...]
+
+
+# ---------------------------------------------------------------------------
+# Validation (D083 v3 amendment-1 — debug helper, not production)
+# ---------------------------------------------------------------------------
+
+
+def validate_belief_record(record: BeliefRecord) -> None:
+    """Raise ValueError on malformed provenance. Test/debug helper.
+
+    Production pruning rank-0-demotes malformed records via
+    ``source_class_rank``; raise is for fixture / dev-build sanity.
+    """
+    if record.source_class not in (SOURCE_CLASS_FIRST_HAND, SOURCE_CLASS_SECOND_HAND):
+        raise ValueError(f"invalid source_class: {record.source_class!r}")
+    if record.hop_count < 0:
+        raise ValueError(f"invalid hop_count: {record.hop_count}")
+    if record.source_class == SOURCE_CLASS_FIRST_HAND:
+        if record.source_observer is not None:
+            raise ValueError("first_hand record must have source_observer=None")
+        if record.hop_count != 0:
+            raise ValueError("first_hand record must have hop_count=0")
+    else:  # second_hand
+        if record.source_observer is None:
+            raise ValueError("second_hand record must have non-None source_observer")
+        if record.hop_count != 1:
+            raise ValueError("second_hand record must have hop_count=1 in v1")
+    if record.about_event_kind not in PHASE_4_D081_WITNESSED_KINDS:
+        raise ValueError(f"about_event_kind not in 6 D081 kinds: {record.about_event_kind!r}")
+
+
+# ---------------------------------------------------------------------------
+# Pruning (D083 v3 — shared module-level function, source-class-aware)
+# ---------------------------------------------------------------------------
+
+
+def source_class_rank(record: BeliefRecord) -> int:
+    """Pruning priority. Lower rank drops first; higher survives.
+
+    Tier 0: malformed / unknown source_class (drops first).
+    Tier 1: second_hand.
+    Tier 2: first_hand.
+
+    Maps malformed records to rank 0 so they ALWAYS drop before any valid
+    first-hand record. Confidence does not outweigh rank.
+    """
+    sc = record.source_class
+    if sc == SOURCE_CLASS_FIRST_HAND:
+        return 2
+    if sc == SOURCE_CLASS_SECOND_HAND:
+        return 1
+    return 0
+
+
+def _drop_key(b: BeliefRecord) -> tuple[int, int, int, int]:
+    """Within-rank drop ordering — drop ASC. Lowest first.
+
+    (confidence ASC, has_attribution_override DESC=1 first,
+     formed_at_tick ASC, about_event_id ASC).
+
+    Override-bearing survives ties via the second tuple element: (1 if
+    override else 0) — bare records sort lower (drop first).
+    """
+    return (
+        b.confidence,
+        1 if b.attribution_override is not None else 0,
+        b.formed_at_tick,
+        b.about_event_id,
+    )
+
+
+def _rank_aware_drop_key(b: BeliefRecord) -> tuple[int, int, int, int, int]:
+    """Combined sort key: rank dominates; within rank, _drop_key order."""
+    rk = source_class_rank(b)
+    inner = _drop_key(b)
+    return (rk, *inner)
+
+
+def _family_for_record(
+    record: BeliefRecord,
+    family_by_kind: dict[str, str],
+) -> Optional[str]:
+    """Family classification via the D083 ``about_event_kind`` field.
+
+    No witness lookup. No ledger deref. Pruning works after the underlying
+    witness has been pruned away on the observer side (orphan-belief rescue).
+    """
+    return family_by_kind.get(record.about_event_kind)
+
+
+def prune_belief_index(
+    candidate_records: list[BeliefRecord],
+    family_by_kind: dict[str, str],
+    family_quotas: dict[str, int],
+    second_hand_quota: int = TESTIMONY_SECOND_HAND_QUOTA,
+    max_records: int = BELIEF_MAX_RECORDS_PER_OBSERVER,
+) -> tuple[BeliefRecord, ...]:
+    """Source-class-aware pruning shared by BeliefFormationSystem and
+    TestimonySystem. Pure function; same input produces same output.
+
+    Algorithm:
+      Step 1 — second-hand global quota: drop second_hand by _drop_key ASC
+        until count(second_hand) <= second_hand_quota. First_hand untouched.
+      Step 2 — family quotas: per family, drop by (source_class_rank, _drop_key)
+        ASC until family count <= quota. Malformed → second_hand → first_hand.
+      Step 3 — global cap: drop by (source_class_rank, _drop_key) ASC until
+        total count <= max_records.
+
+    Invariants after pruning:
+      count(records) <= max_records
+      count(second_hand) <= second_hand_quota
+      For every family + drop scope: no first_hand dropped while any
+      second_hand in same family/scope survives.
+    """
+    records = list(candidate_records)
+
+    # Step 1: second-hand global quota.
+    second = [r for r in records if r.source_class == SOURCE_CLASS_SECOND_HAND]
+    if len(second) > second_hand_quota:
+        second_sorted = sorted(second, key=_drop_key)
+        keep_set = set(id(r) for r in second_sorted[-second_hand_quota:])
+        records = [r for r in records
+                   if r.source_class != SOURCE_CLASS_SECOND_HAND or id(r) in keep_set]
+
+    # Step 2: family quotas (rank-aware).
+    if family_quotas:
+        by_family: dict[Optional[str], list[BeliefRecord]] = {}
+        unknown: list[BeliefRecord] = []
+        for r in records:
+            fam = _family_for_record(r, family_by_kind)
+            if fam is None:
+                unknown.append(r)
+            else:
+                by_family.setdefault(fam, []).append(r)
+
+        survivors: list[BeliefRecord] = list(unknown)
+        for fam in sorted(by_family.keys()):
+            recs = by_family[fam]
+            cap = family_quotas.get(fam)
+            if cap is None or len(recs) <= cap:
+                survivors.extend(recs)
+                continue
+            recs_sorted = sorted(recs, key=_rank_aware_drop_key)
+            survivors.extend(recs_sorted[-cap:])
+        records = survivors
+
+    # Step 3: global cap (rank-aware).
+    if len(records) > max_records:
+        records.sort(key=_rank_aware_drop_key)
+        records = records[-max_records:]
+
+    # Stable iteration order for deterministic output.
+    records.sort(key=lambda b: (b.formed_at_tick, b.about_event_id))
+    return tuple(records)
 
 
 # ---------------------------------------------------------------------------
@@ -233,29 +388,13 @@ def _apply_most_recent_same_kind(
 ) -> Optional[EntityHandle]:
     """Locked v1 attribution rule.
 
-    Trigger condition: ``actor_kind`` visible AND ``actor_id`` hidden on the
-    current witness. Site_actor masks deliberately omit ``actor_kind``, so
-    site_actor records never satisfy the trigger.
-
-    Deterministic prior ordering: strict
-    ``(prior.observed_at_tick, prior.event_id) <
-      (current.observed_at_tick, current.event_id)``.
-
-    Iterate strictly-prior records DESC by ``(observed_at_tick, event_id)``.
-    First prior with same ``actor_kind`` AND visible ``actor_id`` AND
-    ``actor_id != observer`` wins; ``attribution_override`` is set to that
-    prior's ``actor_id``.
-
-    Self-attribution exclusion: prior records whose ``actor_id`` equals the
-    observer are skipped (re-open trigger Q for v2 admission).
-
-    No-fallback rule: when no prior matches, ``attribution_override = None``.
-    The rule MUST NEVER fall back to ``event.actor`` (re-open trigger P).
+    Trigger: actor_kind visible AND actor_id hidden on current witness.
+    Deterministic prior ordering: strict (observed_at_tick, event_id) <.
+    Self-attribution exclusion. No-fallback rule on no-prior-match.
     """
     if current_inputs.actor_kind is None:
         return None
     if current_inputs.actor_id is not None:
-        # Full identity already known; rule does not fire.
         return None
 
     target_key = (current.observed_at_tick, current.event_id)
@@ -276,54 +415,33 @@ def _apply_most_recent_same_kind(
         if prior_inputs.actor_id is None:
             continue
         if prior_inputs.actor_id == observer:
-            # Self-attribution exclusion (v1).
             continue
         return prior_inputs.actor_id
     return None
 
 
 # ---------------------------------------------------------------------------
-# System: BeliefFormationSystem
+# System: BeliefFormationSystem (D082 + D083 amendment)
 # ---------------------------------------------------------------------------
 
 
 class BeliefFormationSystem(System):
-    """Form BeliefRecords from prior-tick-committed WitnessRecords.
+    """Form first-hand BeliefRecords from prior-tick-committed WitnessRecords.
 
-    Phase ordering: registered AFTER PerceptionSystem in BOOKKEEPING. Per
-    ``hadar/tick.py:_run_phase`` semantics, all systems in a phase run on the
-    phase-start snapshot before commits apply. Therefore PerceptionSystem's
-    tick-T witness writes are NOT visible to BeliefFormationSystem at tick
-    T's BOOKKEEPING — they commit at end of tick T and become visible at
-    tick T+1.
+    D083 amendment (v3): on first-hand formation at tick T, if observer's
+    BeliefIndex contains a record with the same BeliefKey AND
+    ``source_class == "second_hand"``, REPLACE it with the new first-hand
+    record. First-hand supersedes hearsay; audit metadata is NOT preserved.
 
-    Belief lags witness by exactly one tick. Conceptually consistent with
-    "perceptual processing latency": the observer perceives at tick T (witness
-    write), interprets at tick T+1 (belief formation). Phase 5+ may revisit
-    if real-time interpretation becomes necessary.
-
-    No INTENT consumer. No event emission. No world mutation outside returned
-    commands.
+    Phase ordering: registered AFTER PerceptionSystem in BOOKKEEPING. Belief
+    lags witness by exactly one tick (engine snapshot semantics).
     """
 
     phase = Phase.BOOKKEEPING
 
-    # System contract — five fields per hadar/system.py. Reads include all
-    # components touched directly OR transitively (via read_belief_inputs).
-    # `SpeciesId` is read transitively when ASPECT_ACTOR_KIND is in a
-    # WitnessRecord's observed_aspects (read_belief_inputs resolves
-    # event.actor's species). `Senses` is intentionally NOT in the reads
-    # set — D082 v1 does not consult sight_radius or any Senses field;
-    # the witness mask is pre-computed by PerceptionSystem and the rule
-    # operates over WitnessRecord.observed_aspects directly. Spec narrowing
-    # documented in DECISIONS.md D082 SHIPPED note.
     reads = frozenset({Position, Vitality, WitnessLog, BeliefIndex, SpeciesId})
     writes = frozenset({BeliefIndex})
     emits = frozenset()
-    # `consumes` declares the 6 D081 kinds because `read_belief_inputs`
-    # dereferences ledger Events for them. Per `hadar/system.py` field doc
-    # ("consumes — event kinds it reads from the ledger this tick"),
-    # indexed/handle-mediated dereferences still count as consumption.
     consumes = PHASE_4_D081_WITNESSED_KINDS
 
     def __init__(
@@ -331,6 +449,7 @@ class BeliefFormationSystem(System):
         max_records_per_observer: int = BELIEF_MAX_RECORDS_PER_OBSERVER,
         family_by_kind: dict[str, str] | None = None,
         family_quotas: dict[str, int] | None = None,
+        second_hand_quota: int = TESTIMONY_SECOND_HAND_QUOTA,
     ) -> None:
         self.max_records = max_records_per_observer
         self.family_by_kind = (
@@ -341,11 +460,9 @@ class BeliefFormationSystem(System):
             dict(family_quotas) if family_quotas is not None
             else dict(D081_FAMILY_QUOTAS)
         )
+        self.second_hand_quota = second_hand_quota
 
     def run(self, ctx: SystemContext) -> Iterable[Command]:
-        """Real HADAR System API: returns Iterable[Command]; never mutates
-        ``ctx.world`` directly. Phase commit applies returned commands.
-        """
         out: list[Command] = []
         for observer, _obs_pos, vit in ctx.world.query(Position, Vitality):
             if vit.value <= 0:
@@ -355,157 +472,112 @@ class BeliefFormationSystem(System):
                 continue
 
             existing_index = ctx.world.get_component(observer, BeliefIndex)
-            existing_keys: set[tuple[EntityHandle, int, int]] = set()
-            if existing_index is not None:
-                for br in existing_index.records:
-                    existing_keys.add(
-                        (observer, br.about_event_id, br.interpretation_version)
-                    )
+            existing_records: list[BeliefRecord] = (
+                list(existing_index.records) if existing_index else []
+            )
+            existing_by_key: dict[tuple[EntityHandle, int, int], BeliefRecord] = {}
+            for br in existing_records:
+                existing_by_key[
+                    (observer, br.about_event_id, br.interpretation_version)
+                ] = br
 
-            new_beliefs: list[BeliefRecord] = []
+            new_first_hand: list[BeliefRecord] = []
+            replace_keys: set[tuple[EntityHandle, int, int]] = set()
             for r in wlog.records:
                 key = (observer, r.event_id, 0)
-                if key in existing_keys:
+                existing_at_key = existing_by_key.get(key)
+                if existing_at_key is not None and \
+                        existing_at_key.source_class == SOURCE_CLASS_FIRST_HAND:
+                    # Idempotent re-formation; D082 existing behavior.
                     continue
+
                 inputs = read_belief_inputs(ctx.world, r)
-                # Source-kind guard (defense-in-depth): D082 forms beliefs
-                # ONLY for the locked 6 D081 kinds. PerceptionSystem default
-                # writes only those, but a future PerceptionSystem instance
-                # constructed with an extended `witnessed_kinds` set could
-                # leak non-D081 records into observer WitnessLogs. This guard
-                # is the structural backstop. A WitnessRecord whose kind is
-                # hidden by mask (inputs.kind is None) is also skipped —
-                # belief formation requires the observer to know what kind
-                # of event happened.
+                # Source-kind guard: D082 forms beliefs ONLY for the locked
+                # 6 D081 kinds. Defense-in-depth vs future PerceptionSystem
+                # configured with extended witnessed_kinds.
                 if inputs.kind is None:
                     continue
                 if inputs.kind not in PHASE_4_D081_WITNESSED_KINDS:
                     continue
+
                 attribution = _apply_most_recent_same_kind(
                     ctx.world, observer, r, inputs, wlog
                 )
-                new_beliefs.append(
-                    BeliefRecord(
-                        about_event_id=r.event_id,
-                        formed_at_tick=ctx.tick,
-                        confidence=r.confidence,
-                        known_aspects=r.observed_aspects,
-                        attribution_override=attribution,
-                        attribution_rule=ATTRIBUTION_RULE_MOST_RECENT_SAME_KIND,
-                        interpretation_version=0,
-                    )
+                new_record = BeliefRecord(
+                    about_event_id=r.event_id,
+                    formed_at_tick=ctx.tick,
+                    confidence=r.confidence,
+                    known_aspects=r.observed_aspects,
+                    attribution_override=attribution,
+                    attribution_rule=ATTRIBUTION_RULE_MOST_RECENT_SAME_KIND,
+                    interpretation_version=0,
+                    source_class=SOURCE_CLASS_FIRST_HAND,
+                    source_observer=None,
+                    hop_count=0,
+                    about_event_kind=inputs.kind,
                 )
+                new_first_hand.append(new_record)
+                # D083 v3 blocker-2: first-hand replaces existing second-hand.
+                if existing_at_key is not None and \
+                        existing_at_key.source_class == SOURCE_CLASS_SECOND_HAND:
+                    replace_keys.add(key)
 
-            if not new_beliefs:
+            if not new_first_hand:
                 continue
 
-            merged = self._merge_and_prune(
-                existing_index, new_beliefs, ctx.world, wlog
+            # Drop any existing record whose key is being replaced by a new
+            # first-hand formation. Then merge new + (filtered) existing.
+            kept_existing = [
+                br for br in existing_records
+                if (observer, br.about_event_id, br.interpretation_version)
+                not in replace_keys
+            ]
+            merged = list(kept_existing) + new_first_hand
+
+            pruned = prune_belief_index(
+                merged,
+                family_by_kind=self.family_by_kind,
+                family_quotas=self.family_quotas,
+                second_hand_quota=self.second_hand_quota,
+                max_records=self.max_records,
             )
             if existing_index is None:
-                out.append(AddComponent(observer, BeliefIndex(records=merged)))
+                out.append(AddComponent(observer, BeliefIndex(records=pruned)))
             else:
-                out.append(
-                    UpdateComponent(observer, BeliefIndex(records=merged))
-                )
+                out.append(UpdateComponent(observer, BeliefIndex(records=pruned)))
         return out
 
     # ------------------------------------------------------------------
-    # Pruning (Codex spec-pass amendment #3, v2-corrected tuple order)
+    # Backward-compat delegates (legacy D082 test API stayed on the system
+    # before D083 v3 extracted pruning to a module-level function).
     # ------------------------------------------------------------------
-
-    def _family_for_belief(
-        self,
-        belief: BeliefRecord,
-        witness_by_id: dict[int, WitnessRecord],
-        world,
-    ) -> Optional[str]:
-        """Classify a belief's family via observer's witness record + the
-        mask-safe accessor. Falls back to None if the witness was already
-        pruned (orphan belief).
-        """
-        wr = witness_by_id.get(belief.about_event_id)
-        if wr is None:
-            return None
-        kind = read_belief_inputs(world, wr).kind
-        if kind is None:
-            return None
-        return self.family_by_kind.get(kind)
 
     @staticmethod
     def _drop_key(b: BeliefRecord) -> tuple[int, int, int, int]:
-        """Pruning sort key — drop ASC. Lowest first dropped.
-
-        Order: confidence dominates; at equal confidence, override-bearing
-        survives (False=0 sorts before True=1 → bare drops first); then
-        oldest tick first; final tiebreak lowest about_event_id.
-        """
-        return (
-            b.confidence,
-            1 if b.attribution_override is not None else 0,
-            b.formed_at_tick,
-            b.about_event_id,
-        )
+        """Delegate to module-level ``_drop_key`` (within-rank ordering)."""
+        return _drop_key(b)
 
     def _merge_and_prune(
         self,
         existing: BeliefIndex | None,
         new_records: list[BeliefRecord],
-        world,
-        wlog: WitnessLog,
+        world=None,
+        wlog: WitnessLog | None = None,
     ) -> tuple[BeliefRecord, ...]:
+        """Delegate to module-level ``prune_belief_index``.
+
+        ``world`` / ``wlog`` are accepted for legacy compatibility but
+        unused: D083 v3 reads family classification from
+        ``BeliefRecord.about_event_kind`` directly, no witness lookup.
+        """
         merged: list[BeliefRecord] = (
             list(existing.records) if existing else []
         )
         merged.extend(new_records)
-
-        witness_by_id: dict[int, WitnessRecord] = {
-            wr.event_id: wr for wr in wlog.records
-        }
-
-        if (
-            len(merged) <= self.max_records
-            and not self._any_family_overflow(merged, witness_by_id, world)
-        ):
-            merged.sort(key=lambda b: (b.formed_at_tick, b.about_event_id))
-            return tuple(merged)
-
-        by_family: dict[Optional[str], list[BeliefRecord]] = {}
-        for b in merged:
-            fam = self._family_for_belief(b, witness_by_id, world)
-            by_family.setdefault(fam, []).append(b)
-
-        survivors: list[BeliefRecord] = []
-        for fam in sorted(by_family.keys(), key=lambda x: (x is None, x or "")):
-            recs = by_family[fam]
-            cap = self.family_quotas.get(fam) if fam is not None else None
-            if cap is None or len(recs) <= cap:
-                survivors.extend(recs)
-                continue
-            recs_sorted = sorted(recs, key=self._drop_key)
-            survivors.extend(recs_sorted[-cap:])
-
-        if len(survivors) > self.max_records:
-            survivors.sort(key=self._drop_key)
-            survivors = survivors[-self.max_records:]
-
-        survivors.sort(key=lambda b: (b.formed_at_tick, b.about_event_id))
-        return tuple(survivors)
-
-    def _any_family_overflow(
-        self,
-        merged: list[BeliefRecord],
-        witness_by_id: dict[int, WitnessRecord],
-        world,
-    ) -> bool:
-        if not self.family_quotas:
-            return False
-        counts: dict[str, int] = {}
-        for b in merged:
-            fam = self._family_for_belief(b, witness_by_id, world)
-            if fam is None:
-                continue
-            counts[fam] = counts.get(fam, 0) + 1
-            if counts[fam] > self.family_quotas.get(fam, 1 << 30):
-                return True
-        return False
+        return prune_belief_index(
+            merged,
+            family_by_kind=self.family_by_kind,
+            family_quotas=self.family_quotas,
+            second_hand_quota=self.second_hand_quota,
+            max_records=self.max_records,
+        )

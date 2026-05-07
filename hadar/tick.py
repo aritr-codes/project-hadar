@@ -47,6 +47,17 @@ class TickScheduler:
 
     def register(self, system: System) -> None:
         system.validate_contract()
+        # Generic cross-system registration hook (D083 amendment v3-3).
+        # Subclasses (e.g. TestimonySystem) override `validate_registration`
+        # to enforce singleton / mutual-exclusion / cross-system rules.
+        # Default is a no-op so existing systems continue to register
+        # without changes. Iterates a flattened snapshot of currently-
+        # registered systems across all phases.
+        existing = [
+            s for phase_systems in self._systems_by_phase.values()
+            for s in phase_systems
+        ]
+        system.validate_registration(existing)
         if not system.name:
             system.name = type(system).__qualname__
         if system.name in self._registered_names:

@@ -28,3 +28,6 @@ drafts/
 
 # Claude / agent harness state
 .claude/
+
+# CodeGraph tooling state
+.codegraph/

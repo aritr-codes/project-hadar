@@ -58,6 +58,7 @@ from hadar.ledger import Event
 from hadar.sim import (
     AbsorptionSystem,
     BeliefFormationSystem,
+    TestimonySystem,
     DeathSystem,
     EatingSystem,
     FactionMemorySystem,
@@ -313,6 +314,12 @@ def register_phase4_economic_systems(sched: TickScheduler) -> None:
     # verdicts (Trigger H for D081, Trigger G for D082).
     sched.register(PerceptionSystem())
     sched.register(BeliefFormationSystem())
+    # D083 — registered for regression evidence. TestimonySystem propagates
+    # second-hand BeliefRecord on listeners within TESTIMONY_RADIUS=2
+    # Chebyshev. D079 seeds have no settlement-adjacent observer cohorts
+    # within radius=2, so testimony fires zero insertions in the harness;
+    # verdicts must remain verbatim to the locked baseline (Trigger D083-H).
+    sched.register(TestimonySystem())
 
 
 # ---------------------------------------------------------------------

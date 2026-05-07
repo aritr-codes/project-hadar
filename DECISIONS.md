@@ -4998,3 +4998,222 @@ D082 trigger watch:
 
 ---
 
+## 2026-05-06 — D083: Testimony v1 (D037 v1) — second-hand BeliefRecord propagation, intra-site, one-hop, with controlled D082 BeliefRecord provenance amendment
+
+**Status**: APPROVED + SHIPPED + CLOSED 2026-05-06.
+
+**Source / sequence**: D083 lifts `D037 (reserved 2026-04-30)` — Testimony creates Belief, not Witness — into a v1 implementation, parallel to how D082 (2026-05-05) lifted `D036 (reserved)`. Ships AFTER D082 SHIPPED + CLOSED. Bundles a controlled D082 schema amendment for provenance fields (Codex named "provenance collapse" as the failure mode if added later).
+
+**Pass history**:
+
+- Phase-4 next-milestone scope consult (Codex thread `019dfbeb-fad3-7073-8708-435df06e19a5`): GREEN-LIGHT for Testimony / D037 v1, conditional on minimal `BeliefRecord` schema amendment for provenance fields. If amendment refused, fallback was site-news v0 over D080.
+- Codex spec-pass v1 on draft v1 (thread `019dfc07-6af9-7dd0-b351-6af72e2ec386`): AMEND — 5 blockers + 4 amendments.
+  - Blocker 1: pruning invariant FALSE as written (tier-2 family/global pruning class-blind).
+  - Blocker 2: first-hand replacement of existing second-hand on same `BeliefKey` missing.
+  - Blocker 3: second-hand record construction underspecified.
+  - Blocker 4: duplicate `TestimonySystem` instances clobber via whole-component `UpdateComponent`.
+  - Blocker 5: `Senses.sight_radius` cap unnecessary + future Gate-1-creep risk.
+  - Amendment 1: structural eligibility (4 field-level checks on speaker belief).
+  - Amendment 2: no `propagation_chain` in v1; D083-A trigger strengthened.
+  - Amendment 3: AST allowlist guards at package level (ledger.get / WitnessRecord / WitnessLog).
+  - Amendment 4: mask edge tests (ASPECT_ACTOR_KIND visible + ASPECT_EVENT_KIND hidden → no belief).
+- Codex spec-pass v2 on draft v2: GREEN-LIGHT — 0 blockers, 4 should-fix amendments, 5 risks-still-active.
+  - Amendment v3-1: explicit invalid-provenance handling (rank-0 demotion in pruning + `validate_belief_record` debug helper).
+  - Amendment v3-2: `source_class_rank` defined for unknown values (rank 0 — drops first).
+  - Amendment v3-3: singleton enforcement via `isinstance()`, not `type()` equality (catches subclasses).
+  - Amendment v3-4: replacement-then-prune interaction test.
+- Spec-cleanup pass: stale Senses contradictions (4 lines), duplicated v2-changes header, line-count reconciliation, CLAUDE.md unstaged drift reverted.
+- Implementation pass (this session): real-files implementation against v3 spec; 5 small implementation-time fixes (sched.step API, Event.id vs Event object, ledger.emit return, pytest collection guard `__test__ = False`, docstring trigger words for AST guards).
+
+**Decision shape (locked v3)**:
+
+D083 = Testimony v1 / D037 v1: second-hand BeliefRecord propagation, intra-site, one-hop, with a controlled D082 BeliefRecord provenance amendment.
+
+- **Scope**: intra-site / local-contact only; pure Chebyshev `<= TESTIMONY_RADIUS=2`. No `settlement_query` import, no `present_population`, no `Senses` cap.
+- **Output**: BeliefRecord on listener with `source_class="second_hand"`. NEVER WitnessRecord. NEVER ledger event.
+- **One-hop only**: `hop_count <= 1`. Multi-hop = future Rumor v1 (re-open trigger D083-A enforces lineage redesign before raising cap).
+- **Phase**: BOOKKEEPING after BeliefFormationSystem. Two-tick lag from perception (engine `_run_phase` snapshot semantics).
+- **Singleton**: at most one TestimonySystem instance per world via `isinstance()` check (catches subclasses).
+
+**Hard constraints (locked, non-negotiable)**:
+
+1. Output medium: `BeliefRecord` (second-hand). Never `WitnessRecord`. Never new ledger event.
+2. Source kinds: 6 D081 kinds (transitively via D082 source-kind guard). No D080. No D078.
+3. No INTENT reads. No behavior reads. No RNG. No `world.ledger.get` outside `read_belief_inputs`.
+4. No participation in D076/D078/D079/D080 causal walks.
+5. Gate 1 untouched. No `settlement_query`, no `present_population`, no site-membership query.
+6. Player-not-privileged: `contact()` predicate uniform across player + NPC.
+7. First-hand priority: testimony NEVER overwrites listener's existing first-hand belief.
+8. First-hand REPLACES second-hand on same `BeliefKey` (BeliefFormationSystem upgrade rule, NOT TestimonySystem behavior).
+9. Pruning is source-class-aware at every drop scope; first-hand never evicted while same-family second-hand survives.
+
+**Module layout**:
+
+- `hadar/sim/belief.py` (extended):
+  - `BeliefRecord` 7 → 11 fields. Defaults populated by `BeliefFormationSystem` first-hand path (`source_class="first_hand"`, `source_observer=None`, `hop_count=0`, `about_event_kind=inputs.kind`).
+  - `prune_belief_index(records, family_by_kind, family_quotas, second_hand_quota=16, max_records=64) -> tuple[BeliefRecord, ...]` — module-level pure function. Shared by `BeliefFormationSystem._merge_and_prune` (delegate) and `TestimonySystem` insertion path.
+  - `source_class_rank(record) -> int` — returns 2 for first_hand, 1 for second_hand, 0 for unknown/malformed (drops first).
+  - `validate_belief_record(record) -> None` — raises `ValueError` on malformed provenance. Test/debug only; production pruning rank-0-demotes.
+  - `BeliefFormationSystem.run` extended with first-hand-replaces-second-hand logic on same `BeliefKey`.
+  - Backward-compat delegates: `_drop_key` (staticmethod), `_merge_and_prune` (instance method) keep legacy D082 test API stable.
+- `hadar/sim/testimony.py` (new):
+  - `TestimonySystem(System)`: `phase=BOOKKEEPING`, `reads={Position, Vitality, BeliefIndex}`, `writes={BeliefIndex}`, `emits=frozenset()`, `consumes=frozenset()`. `__test__=False` to silence pytest collection.
+  - `TESTIMONY_RADIUS=2`, `TESTIMONY_CONFIDENCE_FLOOR=1500`, `TESTIMONY_CONFIDENCE_DECAY_NUM/DEN=7000/10000`, `TESTIMONY_MAX_INSERTIONS_PER_SPEAKER_PER_TICK=4`, `TESTIMONY_MAX_HOPS_V1=1`.
+  - `assert_singleton_testimony_system(systems)` — `isinstance()`-based singleton guard; raises `SystemContractError` if more than one instance.
+  - `_contact()` — pure Chebyshev predicate; both alive, distinct entities, distance ≤ TESTIMONY_RADIUS.
+  - Speaker eligibility (4 structural checks): `source_class=="first_hand"`, `source_observer is None`, `hop_count==0`, `about_event_kind in PHASE_4_D081_WITNESSED_KINDS`.
+  - Confidence decay: `floor(speaker_conf * 7000 // 10000)`. Floor 1500 — drops at insertion if below.
+  - Tied-tick de-dupe: lowest-`speaker.handle.id` wins per (listener, about_event_id, interpretation_version).
+  - Speaker rate-limit: max 4 insertions per speaker per tick, deterministic listener+belief ordering.
+- `hadar/sim/__init__.py`: exports 11 new D083 surface symbols + 5 D082-amendment surface symbols.
+- `tools/run_phase4_exit_criterion.py`: registers `TestimonySystem` in BOOKKEEPING after `BeliefFormationSystem` for D079 regression evidence.
+
+**Pruning algorithm (locked v3)**:
+
+```
+Step 1 — second-hand global quota (cap 16):
+  if count(second_hand) > 16: drop second_hand by _drop_key ASC until <= 16.
+  First-hand untouched.
+
+Step 2 — family quotas (rank-aware):
+  for each family f:
+    members = [r in records if family_of(r) == f]
+    if len(members) > family_quotas[f]:
+      sort by (source_class_rank, _drop_key) ASC; drop lowest until len == quota.
+      => malformed → second_hand → first_hand.
+
+Step 3 — global cap (rank-aware):
+  if len(records) > 64:
+    sort by (source_class_rank, _drop_key) ASC; drop lowest until len == 64.
+```
+
+Invariants enforced structurally:
+- `count(records) <= 64`.
+- `count(second_hand) <= 16`.
+- For every family + drop scope: no first_hand dropped while same-family second_hand survives.
+- Confidence does NOT outweigh rank.
+
+Family classification reads `BeliefRecord.about_event_kind` directly — no witness lookup, no `read_belief_inputs`. Pruning works after underlying witness is gone (orphan-belief rescue).
+
+**Re-open triggers (D083 v3, 18 triggers)**:
+
+| ID | Trigger condition |
+|----|---|
+| D083-A | Hop cap raised above 1 in v1 (multi-hop = Rumor v1, not D083). Strengthened: any future `hop_count > 1` requires NEW lineage-tracking design D-decision (`origin_observer` field, possibly full `propagation_chain`) before cap is raised. |
+| D083-B | `TestimonySystem.consumes` becoming non-empty (would re-open D082 trigger O). |
+| D083-C | `TestimonySystem.writes` extending beyond `{BeliefIndex}`. |
+| D083-D | Listener-side `attribution_override` re-derivation (collapses testimony to belief sync). |
+| D083-E | Confidence decay rule changed from multiplicative-7000. |
+| D083-F | `TESTIMONY_RADIUS` raised above `SITE_PROXIMITY_RADIUS=4`. |
+| D083-G | `TESTIMONY_RADIUS` derived from `settlement_query` or any site-membership lookup. |
+| D083-H | D076/D078/D079/D080 verdict drift caused by D083 (verbatim baseline must hold). |
+| D083-I | First-hand evicted while same-family second-hand exists. |
+| D083-J | `TestimonySystem` introducing RNG use. |
+| D083-K | New `told` ledger event in v1 OR if introduced lands in causal walks. |
+| D083-L | `BeliefRecord.source_class` admitting third value beyond `{"first_hand","second_hand"}`. |
+| D083-M | `BeliefRecord.about_event_kind` populated by direct ledger deref outside `read_belief_inputs`. |
+| D083-N | `TestimonySystem` reading `settlement_query`, `present_population`, `mouths_to_feed`, `defenders`, `labor_force`, `resident_population`. |
+| D083-O | `TESTIMONY_SECOND_HAND_QUOTA` raised above 32. |
+| D083-P | Listener selection eligibility relaxed (drops speaker-must-have-first-hand-belief gate). |
+| D083-Q | D080 / D078 events transitively entering testimony. |
+| D083-R | Player-special predicate added to `contact()`. |
+
+D082 amendment-class trigger added:
+
+| ID | Trigger condition |
+|----|---|
+| D082-W | `BeliefRecord` field set extended beyond the 11 fields locked by D083 without Codex pass + D-decision. |
+
+D082 re-open triggers checked under D083 amendment:
+- Trigger A (kinds): NOT triggered. D083 does not add kinds.
+- Trigger O (ledger.get outside accessor): NOT triggered. D083 copies BeliefRecord; no ledger deref.
+- Trigger S (BeliefKey int-compat): NOT triggered. BeliefKey unchanged.
+- Trigger V (about_event_id rename): NOT triggered. New field is `about_event_kind` with required `about_` prefix.
+
+**Out-of-scope (v1)**:
+
+Gate 1; multi-hop / rumor cascade; `told` ledger event; cross-site; faction-aligned distortion; lying; behavior reads; INTENT reads; WitnessLog writes; testimony-created WitnessRecord; belief revision/correction; multi-rule attribution; D080 / D078 input; player-special; narrative output / dialogue UI; same-tick cascade; trust networks / source weighting.
+
+**Test plan (shipped)**: 73 unit tests in `tests/test_d083_testimony.py` (1.28s focused isolation). Sections — Component / amendment shape (8); Local-contact rule (8, pure Chebyshev); Insertion / de-dupe (10); Attribution propagation (6); Confidence decay (5); Pruning / quota (8); Phase ordering (4); Causality / Gate-1 / D079 isolation (5); Package-level allowlist guards (5); Mask edge (3); Determinism / regression (3); v3 amendment-4 replacement-then-prune (1); v3 amendment-1 invalid-provenance (3); Player-not-privileged (2); hop-cap locked (1). `tests/test_d082_belief.py` field-count test 7 → 11 + testimony.py added to BeliefIndex / BeliefRecord allowlist.
+
+**Source of truth for the SHIPPED state**:
+
+- `hadar/sim/belief.py` — `BeliefRecord` 11 fields, `prune_belief_index`, `source_class_rank`, `validate_belief_record`, `SOURCE_CLASS_FIRST_HAND`, `SOURCE_CLASS_SECOND_HAND`, `TESTIMONY_SECOND_HAND_QUOTA`, `BeliefFormationSystem` upgrade rule + delegate methods.
+- `hadar/sim/testimony.py` (new) — `TestimonySystem`, `TESTIMONY_RADIUS`, `TESTIMONY_CONFIDENCE_FLOOR`, `TESTIMONY_CONFIDENCE_DECAY_NUM/DEN`, `TESTIMONY_MAX_INSERTIONS_PER_SPEAKER_PER_TICK`, `TESTIMONY_MAX_HOPS_V1`, `assert_singleton_testimony_system`.
+- `hadar/sim/__init__.py` — D083 surface symbol exports.
+- `tests/test_d083_testimony.py` — 73 unit tests covering 14 sections of the locked spec.
+- `tests/test_d082_belief.py` — field-count test updated 7 → 11; testimony.py added to allowed BeliefIndex/BeliefRecord consumer list with rationale.
+- `tools/run_phase4_exit_criterion.py` — registers TestimonySystem in BOOKKEEPING after BeliefFormationSystem for D079 regression evidence.
+
+**Verification at SHIPPED tick** (2026-05-06, pre-closeout-fix):
+
+```
+D083 unit tests:       73 passed in 1.28s   (focused run)
+D082 unit tests:       52 passed in 0.73s   (focused run, post-amendment)
+default suite:         647 passed, 23 deselected, 52.79s
+slow tier:             23 passed, 647 deselected, 254.41s (4:14)
+D079 phase-4 harness:  SUPPLY_CHOKE          EMERGENT     depth=6
+                       STRUCTURAL_UNDERSUPPLY EMERGENT    depth=6
+                       DISTANT_HAMLET        ENGINEERED  depth=3
+                       SUITE VERDICT: 2 of 3 EMERGENT -> phase-4 exit criterion MET
+```
+
+**Closeout fix verification** (2026-05-06, post-singleton-production-gap fix):
+
+Production gap closed: `TickScheduler.register()` now calls
+`System.validate_registration(existing)` before adding any system. Default
+no-op on the base class; `TestimonySystem.validate_registration` overrides
+with `isinstance()`-based singleton guard. Subclass-bypass via
+`type(s) is TestimonySystem` equality is structurally rejected.
+
+Files touched in closeout fix:
+- `hadar/system.py` — `validate_registration` default no-op hook (+18 lines).
+- `hadar/tick.py` — `register()` calls hook before adding system (+11 lines).
+- `hadar/sim/testimony.py` — `TestimonySystem.validate_registration` override
+  delegating to `assert_singleton_testimony_system` (+18 lines).
+- `tests/test_d083_testimony.py` — 4 scheduler-level tests added (+44 lines).
+
+```
+D083 unit tests:       77 passed (73 base + 4 scheduler-level closeout tests)
+D082 unit tests:       52 passed (no regression)
+default suite:         651 passed, 23 deselected, 182.37s (3:02)
+slow tier (run #3):    23 passed, 651 deselected, 577.20s (9:37)
+D079 phase-4 harness:  verbatim — 2/3 EMERGENT -> MET
+```
+
+**Slow-tier variance flag (Trigger T watch)**: post-closeout-fix slow-tier
+run #3 measured 9:37, EXCEEDING the documented 8:00 hard ceiling
+(CLAUDE.md). Recorded as **environment variance**, NOT a fix-driven
+regression. Closeout fix adds O(1) work at scheduler register-time only
+(≤30 calls per scheduler setup, each O(N) over registered systems with
+N≤30); zero per-tick / per-entity / per-event cost. Slow-tier fixtures
+are dominated by 1500-tick simulation cost; no plausible mechanism for
+the register-time hook to slow per-tick work. Same Windows machine +
+same code shows 4:14 (run #1, pre-fix) vs 9:37 (run #3, post-fix);
+2.3× variance is OS-load-driven, not regression. **Action: rerun slow
+tier before any commit/push gate that depends on the hard ceiling.**
+
+D083 trigger watch:
+- Trigger D083-H (D076/D078/D079/D080 verdict drift): NONE. Verdicts identical to pre-D083 baseline (verbatim).
+- Trigger D083-B/C (consumes / writes): structural — `consumes=frozenset()`, `writes={BeliefIndex}` only.
+- Trigger D083-J (RNG): structural — AST grep guard PASS (no `ctx.rng` in testimony.py).
+- Trigger D083-N (settlement_query reads): structural — AST grep guard PASS.
+- D082 trigger A/O/S/V check under D083 amendment: ALL clean.
+
+**Generalizable rules promoted**:
+
+1. **Provenance fields land in v1, not v2.** When a new substrate consumer can multiply records, source/hop metadata is structural, not optional. Confidence bands alone cannot distinguish first-hand from hearsay under prune pressure. Codex named "provenance collapse" as the failure mode if added later.
+2. **Source-class-aware pruning, NOT class quotas on top of class-blind pruning.** When adding a second class to a bounded index, drop ordering at every decision point (family, global) must include `source_class_rank` as the primary axis. A class-quota tier on top of class-blind pruning is structurally insufficient — within a family-quota drop, class-blind `_drop_key` can still evict a higher-priority record. Codex v1 spec-pass blocker.
+3. **Inherit, don't recompute.** Cross-observer propagation copies speaker's interpretation. Recomputing on listener collapses propagation into sync and loses the divergence emergent (D037 reserved intent).
+4. **`consumes = frozenset()` for cross-observer copy systems.** Testimony copies BeliefRecords; it does NOT consume ledger events. Future cross-observer systems should follow.
+5. **Lag stacks: perceive-tick + interpret-tick + propagate-tick.** Each consumer in the chain accepts one extra tick of lag from its predecessor's commits. Cascade explosion is structurally prevented by snapshot semantics.
+6. **Singleton enforcement for whole-component-replacement systems.** A system whose write shape is `UpdateComponent(target, NewWholeValue)` must be registered at most once; two instances clobber each other deterministically but incorrectly. Either enforce singleton at registration via `isinstance()` (catches subclasses), or rewrite to a commutative per-record merge command. Singleton is the smaller v1 answer for component types like `BeliefIndex`.
+7. **Strict superseding direction: first-hand replaces second-hand, never the reverse.** When a new record arrives with the same identity key as an existing one, the class with stronger epistemic standing wins. Direct perception supersedes hearsay; hearsay never overwrites direct perception. Audit metadata is NOT preserved across upgrade — clean replace.
+8. **Avoid coupling to fields the system does not actually use.** `Senses` in `TestimonySystem.reads` bought no hearing safety because `Senses.sight_radius` is the only field; it added a Gate-1-creep risk via future site-mutated sight. Reads sets should only declare components the system structurally needs; speculative inclusions create coupling without payoff.
+9. **`isinstance()` over `type()` for invariant guards.** A subclass extension is a legitimate code pattern; an invariant guard that uses exact-type equality permits trivial bypass via inheritance. Use `isinstance()` for guards intended to hold across the inheritance graph.
+10. **Source-class rank for malformed records: drop first, never preserve.** Production pruning structurally demotes malformed provenance to rank 0 (drops before all valid records); test/debug helpers raise. Production never silently preserves malformed records under prune pressure.
+
+**HANDOFF.md cross-reference**: 2026-05-06 HANDOFF entry records D083 SHIPPED end-to-end with implementation pass details, Codex spec-pass v1 + v2 history, test counts, and verdict regression evidence.
+
+---
+

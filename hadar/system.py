@@ -73,3 +73,21 @@ class System(ABC):
                 raise SystemContractError(
                     f"{type(self).__qualname__}.{attr} must be a frozenset"
                 )
+
+    def validate_registration(self, existing_systems: Iterable["System"]) -> None:
+        """Optional system-level registration hook. Default: no-op.
+
+        Called by ``TickScheduler.register`` BEFORE the new system is added
+        to the registry, with ``existing_systems`` being all currently-
+        registered systems across all phases. Subclasses override this to
+        enforce singleton invariants, mutual-exclusion rules, or any other
+        cross-system registration constraint that cannot be expressed by
+        the per-system contract fields (phase / reads / writes / emits /
+        consumes).
+
+        Raise ``SystemContractError`` to reject registration. Default
+        implementation is a no-op so existing systems continue to register
+        without changes (D083 amendment v3-3 — generic hook, not a
+        per-domain carve-out in core).
+        """
+        return None
