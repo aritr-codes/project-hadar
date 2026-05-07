@@ -402,14 +402,14 @@ slow tier:    RERUN STILL PENDING (push gate)
 
 ### Open Problems / Next Session Should
 
-1. **Push gate**: slow-tier `pytest -m slow tests/` rerun-before-push is
-   STILL PENDING. Run before any push.
-2. **Commit closeout-fix-2** as a separate commit on top of `a1e162f`:
-   testimony.py + two new tests + D081 permitted-list extension +
-   D083_SPEC_DRAFT.md Appendix G + DECISIONS.md verification block +
-   this HANDOFF addendum. Suggested message:
-   `D083 closeout-fix-2 — listener-busy gate prevents cross-system BeliefIndex clobber`.
-3. **D084 implementation gate**: still BLOCKED. Two gates remain
-   (closeout-fix-2 commit landed + slow-tier rerun-before-push).
-4. After both gates pass, D084 implementation may begin per
+1. **D083 ship**: COMMITTED at `a1e162f`.
+2. **D083 closeout-fix-2**: COMMITTED at `5286f23`.
+3. **Doc-cleanup follow-up** (this addendum's wording + testimony.py
+   inline comment): committed alongside this addendum revision (see
+   most-recent commit).
+4. **Push gate**: slow-tier `pytest -m slow tests/` rerun-before-push is
+   STILL PENDING. Run before any push to `origin/main`.
+5. **D084 implementation gate**: still BLOCKED. One gate remains —
+   slow-tier rerun-before-push. Once green, push the three local
+   commits and D084 implementation may begin per
    `D084_SPEC_DRAFT.md` v1.4-3 (untracked, GREEN-LIT).

@@ -223,16 +223,24 @@ class TestimonySystem(System):
         # against the same phase-start snapshot; the later commit
         # (TestimonySystem, registered after BFS) clobbers BFS's new
         # first-hand record (or raises ComponentAlreadyPresentError when
-        # the listener has no prior BeliefIndex). Predicate mirrors BFS's
-        # firing condition exactly without ledger access — preserves
-        # `consumes = frozenset()` and the AST guard. Listener-busy
-        # resolves the next tick once BFS's first-hand record commits
-        # (key now present, predicate clears, testimony resumes).
-        # Documented over-skip risk: a WitnessLog record whose ledger
-        # event kind falls outside PHASE_4_D081_WITNESSED_KINDS would
-        # never become first-hand and would block testimony indefinitely.
-        # PerceptionSystem currently writes only kinds in
-        # PHASE_4_D081_WITNESSED_KINDS so the risk is theoretical for v1.
+        # the listener has no prior BeliefIndex). Predicate mirrors the
+        # KEY-PRESENCE portion of BFS's firing condition without ledger
+        # access — preserves `consumes = frozenset()` and the AST guard.
+        # BFS additionally filters on `inputs.kind` (ledger deref) to
+        # drop hidden-kind / non-D081 records; this gate cannot replicate
+        # that without ledger access. Under the current PerceptionSystem
+        # contract (consumes = PHASE_4_D081_WITNESSED_KINDS, always
+        # includes ASPECT_EVENT_KIND in observed_aspects) every
+        # WitnessRecord that reaches a listener IS belief-formable, so
+        # the gate is exact in production today. Listener-busy resolves
+        # the next tick once BFS's first-hand record commits (key now
+        # present, predicate clears, testimony resumes).
+        # Documented over-skip risk (Trigger D083-M): a WitnessLog record
+        # whose ledger event kind falls outside
+        # PHASE_4_D081_WITNESSED_KINDS would never become first-hand and
+        # would block testimony for that listener indefinitely. Risk is
+        # theoretical for v1 under current PerceptionSystem; if its
+        # consumes is ever widened, revisit this predicate.
         busy_listeners: set[EntityHandle] = set()
         for handle, _pos, _vit in agents:
             wlog = ctx.world.get_component(handle, WitnessLog)
