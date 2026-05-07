@@ -264,6 +264,17 @@ from .testimony import (
     TestimonySystem,
     assert_singleton_testimony_system,
 )
+from .repair import (
+    GRANARY_RESTORED_INTEGRITY,
+    LABOR_PER_WORKER_PER_TICK,
+    MATERIAL_COST_PER_INTEGRITY_TICK,
+    MIN_LABOR_FOR_REPAIR,
+    REPAIR_COMPLETION_THRESHOLD,
+    REPAIR_LAPSE_TICKS,
+    RepairProgress,
+    RepairSystem,
+    assert_singleton_repair_system,
+)
 from .structure_query import (
     effective_storage_protection,
     granaries_for_settlement,
@@ -546,4 +557,13 @@ __all__ = [
     "TESTIMONY_RADIUS",
     "TestimonySystem",
     "assert_singleton_testimony_system",
+    "GRANARY_RESTORED_INTEGRITY",
+    "LABOR_PER_WORKER_PER_TICK",
+    "MATERIAL_COST_PER_INTEGRITY_TICK",
+    "MIN_LABOR_FOR_REPAIR",
+    "REPAIR_COMPLETION_THRESHOLD",
+    "REPAIR_LAPSE_TICKS",
+    "RepairProgress",
+    "RepairSystem",
+    "assert_singleton_repair_system",
 ]

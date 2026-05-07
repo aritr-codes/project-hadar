@@ -1,415 +1,356 @@
-# HANDOFF — 2026-05-06 (D083 Testimony v1 / D037 v1 SHIPPED + CLOSED)
+# HANDOFF — 2026-05-07 (D084 Construction / Repair v1 SHIPPED + CLOSED)
 
 ## Session Summary
 
-D083 SHIPPED + CLOSED. Phase 4 next milestone after D080 (faction reputation
-v1), D081 (witness expansion v1), and D082 (belief v1) lifts the D037 reserved
-seam into a v1 implementation: cross-observer second-hand BeliefRecord
-propagation, intra-site, one-hop, with a controlled D082 schema amendment for
-provenance fields. Two Codex passes (v1 AMEND with 5 blockers + 4 amendments;
-v2 GREEN-LIGHT with 4 should-fix amendments + 5 active risks); doc cleanup
-pass for stale Senses contradictions + CLAUDE.md unstaged drift revert; one
-implementation pass with 5 small inline fixes (sched.step API, Event.id vs
-Event object, ledger.emit return type, pytest collection `__test__=False`,
-docstring trigger words for AST guards). All three verification gates green:
-default 647/647 (52.79s), slow 23/23 (4:14), D079 harness verdicts verbatim.
+D084 SHIPPED + CLOSED. First producer/mutator milestone after the four-layer
+consumer-only chain (D080 -> D081 -> D082 -> D083). In-place granary repair
+via a per-structure `RepairProgress` accumulator, single-system,
+`Phase.REACTION` subpass-1 self-gated, Shape S1 drain-on-start, Policy A
+same-tick burn -> repair-start, completion requires PRE-EXISTING progress
+(earliest T+1). D068 storage contract preserved verbatim — Option A is
+automatic via existing `status != "ruined"` filter, zero helper changes.
+All five verification gates green: D084 76/76 (1.69s), D081/D082/D083
+169/169 (4.87s), default 729/729 (63.24s), D079 harness 2/3 EMERGENT
+verbatim, slow-tier 23/23 (3:07 — well under 8:00 hard ceiling).
 
 ## Current State
 
 **Phase 1 (CLOSED)**: Untouched.
 **Phase 2 (CLOSED)**: Untouched.
-**Phase 3 (CLOSED 2026-05-03 → FORMAL SEAL 2026-05-04)**: Untouched.
+**Phase 3 (CLOSED 2026-05-03 -> FORMAL SEAL 2026-05-04)**: Untouched.
 
 **Phase 4 entry gates**:
 - Gate 2 (engine causality): SHIPPED + GREEN. Unchanged.
 - Gate 1 (`present_population` semantics): PARTIAL. Unchanged.
-  D083 verified ZERO Gate-1 dependency — no `settlement_query` import,
-  no `present_population` call, contact geometry gated by Position-only
-  Chebyshev `<= TESTIMONY_RADIUS=2` (no Senses cap).
+  D084 verified ZERO Gate-1 dependency — only `labor_force` from
+  `settlement_query` is imported; no `present_population`, no off-site
+  builders, no INTENT cognition. AST import inspection enforced by
+  §10.8 (eight tests).
 
 **Phase 4 EXIT criterion (D076, MET via D079)**: Unchanged. Verdicts
 identical to locked baseline with PerceptionSystem +
-BeliefFormationSystem + TestimonySystem registered in D079 harness.
+BeliefFormationSystem + TestimonySystem + RepairSystem registered in
+D079 harness.
 
-**D083 Testimony v1 / D037 v1 (SHIPPED + CLOSED 2026-05-06)**:
+**D084 Construction / Repair v1 (SHIPPED + CLOSED 2026-05-07)**:
 
-- Module: `hadar/sim/belief.py` (extended)
-  - `BeliefRecord` 7 → 11 fields. New provenance fields: `source_class:
-    str`, `source_observer: Optional[EntityHandle]`, `hop_count: int`,
-    `about_event_kind: str`. Defaults populated by `BeliefFormationSystem`
-    first-hand path.
-  - `prune_belief_index(records, family_by_kind, family_quotas,
-    second_hand_quota=16, max_records=64) -> tuple[BeliefRecord, ...]` —
-    module-level pure function; shared by `BeliefFormationSystem` and
-    `TestimonySystem`. Source-class-aware drop ordering at every decision
-    point (family, global). Family classification reads
-    `BeliefRecord.about_event_kind` directly — no witness lookup
-    (orphan-belief rescue).
-  - `source_class_rank(record) -> int` — returns 2 for first_hand, 1 for
-    second_hand, 0 for unknown/malformed. Three-tier rank means malformed
-    drops before second-hand drops before first-hand at same-family /
-    same-global drop scope.
-  - `validate_belief_record(record) -> None` — raises `ValueError` on
-    malformed provenance. Test/debug helper only.
-  - `BeliefFormationSystem.run` extended: on first-hand formation, if
-    listener has `BeliefKey`-collision with a `source_class="second_hand"`
-    record, REPLACE with new first-hand. First-hand supersedes hearsay;
-    audit metadata not preserved.
-  - Backward-compat delegates `_drop_key` (staticmethod) and
-    `_merge_and_prune` (instance method) keep legacy D082 test API stable.
+- Module: `hadar/sim/repair.py` (NEW)
+  - `RepairProgress` (frozen dataclass, 4 fields locked v1):
+    `accumulated_labor`, `materials_invested`, `started_tick`,
+    `last_accrual_tick`. D084-O trigger fires on extension.
+  - `RepairSystem(System)`:
+    - `phase = Phase.REACTION`, self-gated to `ctx.subpass == 1`
+      (CombatSystem already self-gates `subpass == 0`).
+    - `reads`: 10-type set per v1.4 amendment v1.4-1 (5 helper-
+      transitive types declared honestly: `ResidentOf`, `Vitality`,
+      `Hunger`, `SpeciesTraits`, `Age`).
+    - `writes`: `{Stockpile, Structure, RepairProgress}`.
+    - `emits`: `{"structure_repair_started", "structure_repaired"}`.
+    - `consumes = frozenset()` (no ledger deref; D084-B guard).
+    - `validate_registration` enforces singleton via `isinstance()`
+      (catches subclasses; D083 v3-3 inheritance).
+  - Constants: `LABOR_PER_WORKER_PER_TICK=10`,
+    `MATERIAL_COST_PER_INTEGRITY_TICK=5`, `MIN_LABOR_FOR_REPAIR=1`,
+    `REPAIR_LAPSE_TICKS=5`, `REPAIR_COMPLETION_THRESHOLD=1000`,
+    `GRANARY_RESTORED_INTEGRITY=10000`.
+  - `assert_singleton_repair_system(systems)` — `isinstance()`-based
+    helper, mirrors `assert_singleton_testimony_system`.
 
-- Module: `hadar/sim/testimony.py` (NEW)
-  - `class TestimonySystem(System)`:
-    - `phase = Phase.BOOKKEEPING`, registered AFTER BeliefFormationSystem.
-    - `reads = frozenset({Position, Vitality, BeliefIndex})` —
-      `Senses` deliberately NOT in reads (D083 v3 blocker-5).
-    - `writes = frozenset({BeliefIndex})`.
-    - `emits = frozenset()`.
-    - `consumes = frozenset()` — no ledger deref; copies BeliefRecord
-      fields from speaker.
-    - `__test__ = False` to silence pytest collection (class name starts
-      with "Testi", which pytest auto-collects).
-    - Two-tick lag from perception: tick T witness → tick T+1 first-hand
-      belief → tick T+2 second-hand belief.
-  - Constants:
-    - `TESTIMONY_RADIUS = 2` (pure Chebyshev, no Senses cap).
-    - `TESTIMONY_CONFIDENCE_FLOOR = 1500` (0..10000).
-    - `TESTIMONY_CONFIDENCE_DECAY_NUM / DEN = 7000 / 10000`
-      (multiplicative integer decay).
-    - `TESTIMONY_MAX_INSERTIONS_PER_SPEAKER_PER_TICK = 4`.
-    - `TESTIMONY_MAX_HOPS_V1 = 1` (multi-hop = future Rumor v1).
-  - `assert_singleton_testimony_system(systems)` — `isinstance()`-based
-    singleton guard; raises `SystemContractError` if more than one
-    instance (catches subclasses).
-  - Speaker eligibility: 4 structural field-level checks
-    (`source_class=="first_hand"`, `source_observer is None`,
-    `hop_count==0`, `about_event_kind in PHASE_4_D081_WITNESSED_KINDS`).
-  - Tied-tick de-dupe: lowest-`speaker.handle.id` wins per
-    (listener, about_event_id, interpretation_version).
-  - Speaker rate-limit: max 4 insertions per speaker per tick;
-    deterministic listener+belief ordering.
+- Branch logic:
+  - Start branch (no pre-existing progress): preconditions
+    `stockpile.quantity >= MATERIAL_COST` AND `len(labor_force) >=
+    MIN_LABOR_FOR_REPAIR` -> atomic LinkedAction (AddComponent
+    RepairProgress + drain + emit `structure_repair_started`).
+    Shape S1: `accumulated_labor=0`, `materials_invested=
+    MATERIAL_COST` at start.
+  - Accrue branch (pre-existing progress): has-labor + has-material
+    -> accrue + drain. Complete (atomic UpdateComponent Structure
+    intact + RemoveComponent RepairProgress + emit
+    `structure_repaired`) iff `accumulated_labor >=
+    REPAIR_COMPLETION_THRESHOLD`. No-labor or no-material -> lapse
+    check `(ctx.tick - last_accrual_tick) >= REPAIR_LAPSE_TICKS`
+    -> RemoveComponent (status stays ruined).
 
-- `hadar/sim/__init__.py` — exports the 16 D083+amendment surface
-  symbols. `Senses NOT in TestimonySystem.reads` is structural.
+- D068 storage contract preserved (Option A invariant): no helper
+  changes. `granaries_for_settlement` already filters
+  `status != "ruined"`. Mid-repair stockpile is fully exposed
+  (capacity = 0); intact-after-completion granary contributes full
+  `GranaryStorage.capacity`.
 
-- `tests/test_d083_testimony.py` — **73 unit tests, 1.28s focused**:
-  - 8 component / amendment shape (11 fields, defaults, source_class enum,
-    BeliefKey unchanged, distinct records same key)
-  - 8 local-contact rule (pure Chebyshev, boundary, dead, same-entity,
-    AST guards on settlement_query / Senses absence)
-  - 10 insertion / de-dupe (no existing belief, first-hand priority,
-    second-hand no-overwrite, tied-tick lowest-handle, rate-limit,
-    deterministic ordering, source_observer correct, hop_count=1,
-    about_event_kind copied, second-hand-only speakers don't testify)
-  - 6 attribution propagation (inherit, don't re-derive, cohort consensus,
-    political-memory divergence, attribution_rule copy, no fabrication)
-  - 5 confidence decay (parametrized arithmetic + floor edge)
-  - 8 pruning / quota (second-hand quota, first-hand dominates,
-    confidence-tie protection, family quotas, deterministic, idempotent
-    re-run, orphan-second-hand persists, _drop_key tiebreak)
-  - 4 phase ordering / engine (two-tick lag, same-tick cascade impossible,
-    BOOKKEEPING phase, no ledger.get in testimony.py)
-  - 5 causality / Gate-1 / D079 isolation (no cross-module imports,
-    BeliefRecord not direct_causes, BeliefKey int-incompat,
-    singleton-one-OK, singleton-two-raise, singleton-subclass-catch)
-  - 5 package-level allowlist guards (ledger.get, WitnessRecord ctor,
-    WitnessLog writes, contract shape, no RNG)
-  - 3 mask edge (ACTOR_KIND visible + EVENT_KIND hidden, listener
-    corrupted kind defense, no fabrication)
-  - 3 determinism / regression (same seed same output, no event emission,
-    emits empty)
-  - 1 v3 amendment-4 (first-hand replaces second-hand + pruning interaction)
-  - 3 v3 amendment-1 (validator raises, pruning demotes unknown,
-    first-hand beats malformed-high-confidence)
-  - 2 player-not-privileged (player as speaker, player as listener)
-  - 1 hop-cap locked at 1
+- `tools/run_phase4_exit_criterion.py` — RepairSystem registered at
+  REACTION between AbsorptionSystem/FoundingSystem and the rest of
+  the harness pipeline.
 
-- `tests/test_d082_belief.py` — field-count test updated 7 → 11;
-  `testimony.py` added to permitted BeliefIndex/BeliefRecord consumer
-  list with D083 amendment rationale comment. All 52 D082 tests pass.
+- `tests/test_d084_repair.py` — 76 unit tests in 1.69s, organized
+  by spec §10:
+  - 8 status / capacity hazard (Option A)
+  - 8 RepairProgress lifecycle (start, accrue, lapse, atomic completion)
+  - 6 subpass disjointness with CombatSystem (Policy A)
+  - 10 Stockpile drain (incl. fire-loss + repair-drain ordering)
+  - 5 event emission (incl. empty `direct_causes`, no
+    `structure_repair_lapsed` in v1)
+  - 3 singleton (same-class, subclass-via-isinstance, single-OK)
+  - 2 player-not-privileged
+  - 11 no-Gate-1 / no-belief-coupling guards + honest reads (AST
+    import inspection, contract tests)
+  - 4 D068/D072 helper regression
+  - 4 determinism / regression (incl. AST guard for `ctx.rng`)
+  - 2 no-walk inclusion (harness AST scan)
+  - 6 subpass discipline (empty/active/empty per subpass, no
+    `reaction_cap_hit`, no duplicate emit/drain across subpasses)
+  - 3 same-tick Policy A explicit
+  - 5 completion-timing rule (incl. huge-labor cohort cannot
+    complete on burn tick, earliest-completion = T+1)
 
-- `tools/run_phase4_exit_criterion.py` — registers TestimonySystem
-  in BOOKKEEPING after BeliefFormationSystem for D079 regression
-  evidence.
-
-**Test suite (post-D083)**:
+**Test suite (post-D084)**:
 
 ```
-D083 unit tests:       73 passed in 1.28s   (focused run)
-D082 unit tests:       52 passed in 0.73s   (focused run, post-amendment)
-default suite:         647 passed, 23 deselected, 52.79s
-slow tier:             23 passed, 647 deselected, 254.41s (4:14)
+D084 unit tests:       76 passed in 1.69s   (focused run)
+D083 unit tests:       79 passed in ~2s     (no regression)
+D082 unit tests:       52 passed in ~1s     (no regression, D082+D083 amendments held)
+D081 unit tests:       38 passed in ~2s     (no regression)
+default suite:         729 passed, 23 deselected, 63.24s
+slow tier:             23 passed, 729 deselected, 187.35s (3:07)
 D079 phase-4 harness:  SUPPLY_CHOKE          EMERGENT     depth=6
                        STRUCTURAL_UNDERSUPPLY EMERGENT    depth=6
                        DISTANT_HAMLET        ENGINEERED  depth=3
                        SUITE VERDICT: 2 of 3 EMERGENT -> phase-4 exit criterion MET
 ```
 
-D083 trigger watch:
-- Trigger D083-H (D076/D078/D079/D080 verdict drift): NONE. Verdicts
-  identical to pre-D083 baseline (verbatim).
-- Trigger D083-B/C (consumes / writes shape): structural —
-  `consumes=frozenset()`, `writes={BeliefIndex}` only.
-- Trigger D083-J (RNG): AST grep guard PASS — no `ctx.rng` in
-  testimony.py.
-- Trigger D083-N (settlement_query reads): AST grep guard PASS.
-- D082 trigger A/O/S/V (kinds / ledger.get / BeliefKey int-compat /
-  about_event_id rename) under D083 amendment: ALL clean.
+D084 added 76 unit tests + 0 slow-tier tests (D079 harness regression
+only). RepairSystem registered in harness for regression evidence;
+verdicts unchanged. `hadar/sim/repair.py` is the new production
+module; no other production file modified except `hadar/sim/__init__.py`
+exports + `tools/run_phase4_exit_criterion.py` registration. Spec at
+`D084_SPEC_DRAFT.md` v1.4-3 + DECISIONS.md D084 entry are the
+authoritative contract.
+
+D084 trigger watch:
+- Trigger D084-A (new Structure.status value): NONE.
+- Trigger D084-B/C (consumes / writes shape): structural —
+  `consumes=frozenset()`, `writes={Stockpile, Structure,
+  RepairProgress}`.
+- Trigger D084-D (emits shape): structural — `emits={
+  "structure_repair_started", "structure_repaired"}`.
+- Trigger D084-G (Gate-1 violation): PASS — AST imports clean.
+- Trigger D084-H (D076/D078/D079/D080 verdict drift): NONE.
+- Trigger D084-I (Belief / Witness coupling): PASS.
+- Trigger D084-J (RNG): PASS — AST `ctx.rng` grep clean.
+- Trigger D084-K (causal-walk inclusion): PASS — harness AST scan
+  clean.
+- Trigger D084-L (phase placement drift): NONE — Phase.REACTION
+  locked.
+- Trigger D084-O (RepairProgress field-set extension): NONE.
 
 ## Open Problems
 
-1. **Belief substrate now load-bearing** (severity: LOW, change:
-   resolved). Pre-D083 HANDOFF flagged "Belief is quiet substrate by
-   design" as open problem #1 — D083 closes this. Two same-event
-   listeners with different speakers now end with different
-   `attribution_override` (political-memory divergence proven by
-   `test_two_listeners_different_speakers_get_different_overrides`).
+1. **Belief substrate quiet under D084** (severity: LOW, no change).
+   D084 is a producer/mutator milestone. It does NOT consume
+   BeliefRecord, does NOT produce events that BeliefFormationSystem
+   ingests (D081 witnessed kinds remain a fixed set). Belief
+   substrate continues operating with two-tick lag from perception
+   to second-hand without D084 interaction.
 
-2. **D080 v1 still has no observer** (severity: LOW, scope: documented).
-   Unchanged. Aggregated site-news layer over `faction_hostility_changed`
-   only is the v2 candidate.
+2. **D080 v1 still has no observer** (severity: LOW, scope:
+   documented). Unchanged. Aggregated site-news layer over
+   `faction_hostility_changed` only is the v2 candidate.
 
 3. **`raid_concluded` and `absorbed` deferred** (D081 carryover, LOW).
    Unchanged.
 
-4. **Gate 1 full D-decision still deferred** (severity: MEDIUM, scope:
-   architectural). Unchanged. Still blocks phase-4 systems intentionally
-   moving residents off-site.
+4. **Gate 1 full D-decision still deferred** (severity: MEDIUM,
+   scope: architectural). Unchanged. Still blocks phase-4 systems
+   intentionally moving residents off-site.
 
-5. **Multi-hop / Rumor v1 deferred** (severity: LOW, new). D083 v1 caps
-   at `hop_count <= 1`. D083-A trigger enforces lineage redesign before
-   raising the cap (`origin_observer` field at minimum, possibly full
-   `propagation_chain`).
+5. **Multi-hop / Rumor v1 deferred** (D083 carryover, LOW).
+   Unchanged.
 
-6. **Phase 4 next-milestone candidates** (post-D083):
-   - **Construction / repair v1 (D068 follow-on)** — non-Gate-1, in-place
-     builds, ruins → rebuilt; D068 integrity load-bearing. Strong VISION
-     fit ("history leaves physical marks"). Risk: INTENT/ACTION work
-     adds D079 timing/verdict regression risk; harness re-baseline may
-     be required.
-   - **Site-news aggregation v0 over D080** — gives D080 faction events
-     their first observer (aggregated, NOT raw). MUST NOT ingest
-     `faction_grievance_decayed` per D080 honesty lock.
-   - **Rumor v1** — multi-hop testimony with degraded confidence; needs
-     lineage tracking (D083-A trigger gate); future D-decision.
+6. **No fire-event trigger in default-tier or harness fixtures**
+   (severity: LOW, new). RepairSystem fires only on ruined
+   granaries. D079 seeds carry no settlement burns through the
+   pipeline. Repair behavior under sustained burn pressure is
+   covered by 76 unit tests but is NOT exercised in slow-tier
+   simulation. Future raid-pressure smoke (next milestone or
+   phase-4 follow-on) would naturally exercise repair-end-to-end
+   under engine flow.
+
+7. **Phase 4 next-milestone candidates** (post-D084):
+   - **Repair smoke under sustained burn pressure** — exercise
+     RepairSystem end-to-end in a multi-tick simulation where
+     RAID_PRESSURE seed burns the granary periodically. Validates
+     accrual / lapse / completion under engine flow rather than
+     unit-test fixtures only. Light scope.
+   - **Site-news aggregation v0 over D080** — gives D080 faction
+     events their first observer (aggregated, NOT raw). MUST NOT
+     ingest `faction_grievance_decayed` per D080 honesty lock.
+   - **Rumor v1** — multi-hop testimony with degraded confidence;
+     needs lineage tracking (D083-A trigger gate); future
+     D-decision.
    - **Gate 1 full D-decision** — pure infra unblocking caravans /
      expeditions / scouting / multi-hop supply.
+   - **Construction / repair v2** — walls / workshops as
+     additional `Structure.kind` values; per-kind repair via the
+     same RepairSystem branch-on-kind shape (Codex preference,
+     §12 Q6 on D084 v1).
    Default to scope consult before commit.
 
 ## Next Session Should
 
-1. **Phase 4 milestone scope consult, fifth pass**. With D083 shipped,
-   the consumer-only chain (D080 → D081 → D082 → D083) has produced
-   four substrate layers. Codex consult on whether to:
-   - Pivot to a producer/mutator milestone (Construction/repair v1, with
-     explicit D079 re-baselining acknowledged); OR
-   - Continue substrate work with Rumor v1 (multi-hop) — which D083-A
-     trigger explicitly requires NEW lineage design first; OR
+1. **Phase 4 milestone scope consult, sixth pass**. With D084
+   shipped (first producer/mutator), the team has both
+   substrate-and-observer (D080 -> D083) AND world-mutation
+   (D084) primitives in phase 4. Codex consult on whether to:
+   - Pivot to a repair-smoke under sustained burn pressure
+     (light scope, validates D084 in engine flow); OR
+   - Continue producer/mutator work with construction v2
+     (walls / workshops); OR
    - Resolve Gate 1 full D-decision before any off-site-activity
-     milestone.
+     milestone; OR
+   - Ship Site-news aggregation v0 (consumer of D080 events).
 
-Default to scope consult unless redirected.
+   Default to scope consult unless redirected.
+
+2. **Push gate**: D084 commit(s) need to land on `origin/main`
+   after slow-tier rerun-before-push confirmation. Same protocol
+   as D083 (Trigger T amended threshold for default tier; slow-
+   tier hard ceiling 8:00).
 
 ## Decisions Made This Session
 
-Logged to DECISIONS.md (2026-05-06 D083 entry):
+Logged to DECISIONS.md (2026-05-07 D084 entry):
 
-- **D083 APPROVED + SHIPPED + CLOSED** — Testimony v1 / D037 v1: cross-
-  observer second-hand BeliefRecord propagation, intra-site, one-hop,
-  with controlled D082 schema amendment.
-- **D082 BeliefRecord schema amendment** (controlled re-open): 7 → 11
-  fields. New D082-W trigger added: any future field-set extension
-  beyond the 11 locked by D083 requires Codex pass + D-decision.
-- **`prune_belief_index` extracted** to module-level pure function
-  shared by `BeliefFormationSystem` and `TestimonySystem`. Single
-  source of truth for pruning logic; source-class-aware drop ordering
-  at every decision point.
-- **First-hand replaces second-hand on same `BeliefKey`** — locked in
-  `BeliefFormationSystem.run`, NOT `TestimonySystem`. Audit metadata
-  not preserved across upgrade.
-- **Singleton TestimonySystem via `isinstance()`** — catches subclasses.
-  Closes Codex v1 spec-pass blocker-4 (whole-component UpdateComponent
-  clobber).
-- **Pure Chebyshev `_contact()`** — no `Senses` cap (Codex v1 spec-pass
-  blocker-5; Gate-1-creep defense).
-- **D083 Trigger T inheritance from D082**: warm-cache local 0:53s
-  (default tier), well under amended 3:00 threshold. No invariant
-  drift.
-- **CLAUDE.md unstaged drift reverted** (this session) — GPT-5 → GPT-5.5
-  protocol edit + stray `****` line discarded; no semantic change.
-- **10 generalizable rules promoted** under D083 (see DECISIONS.md
-  D083 entry); notable additions: provenance-in-v1; source-class-aware
-  pruning; inherit-don't-recompute; isinstance over type for invariant
-  guards; rank-0 demotion for malformed records.
+- **D084 APPROVED + SHIPPED + CLOSED** — Construction / repair v1:
+  in-place granary repair via per-structure `RepairProgress`
+  accumulator, `Phase.REACTION` subpass-1 self-gated, no Belief /
+  Witness coupling, no causal-walk inclusion.
+- **Shape S1 drain-on-start locked** — `materials_invested =
+  MATERIAL_COST` at start tick; `accumulated_labor=0` at start IS
+  the structural completion-timing guard. Same-tick burn + start
+  cannot complete regardless of any labor or threshold tune.
+- **Policy A same-tick burn -> repair-start locked** — subpass-
+  disjointness is the runtime discharge for shared
+  Structure / Stockpile write surfaces. Policy B (provenance
+  guard) and Policy C (move repair to BOOKKEEPING) rejected by
+  Codex as more expensive.
+- **Pre-existing-RepairProgress completion eligibility** —
+  completion branch reads `world.get_component(...)` and gates on
+  `is None`, NOT on the in-flight accumulator value. Earliest
+  completion = T+1.
+- **Option A capacity-by-status invariant** — D068 helpers
+  unchanged. `granaries_for_settlement` already filters
+  `status != "ruined"`; in-progress repair leaves status at
+  `"ruined"`, capacity flips back to full only on the completion
+  atomic LinkedAction.
+- **Singleton RepairSystem via `isinstance()`** — catches
+  subclasses (D083 v3-3 inheritance). `validate_registration`
+  hook enforces at `TickScheduler.register`.
+- **Five helper-transitive reads declared honestly** —
+  `ResidentOf`, `Vitality`, `Hunger`, `SpeciesTraits`, `Age`
+  declared in `RepairSystem.reads` per v1.4 amendment v1.4-1
+  (D082 closeout reads-honesty discipline lifted to general rule).
+- **Producer events stay outside D076/D078/D079/D080 causal walks**
+  — analog of D080 honesty lock + D083-Q exclusion.
+  `structure_repair_started` / `structure_repaired` are
+  observers' narrative evidence, not collapse-cause inputs.
+  Future inclusion is a NEW D-decision.
+- **8 generalizable rules promoted under D084** (see DECISIONS.md
+  D084 entry); notable additions: drain-on-start over no-drain-on-
+  start; zero-labor-at-start as completion-timing structural
+  guard; pre-existing-progress-only completion check; subpass-
+  disjointness as runtime discharge; helper-transitive read
+  declarations as contract; capacity-as-binary-of-status preserves
+  D068; producer events stay outside causal walks unless
+  explicitly wired; AST-grep guards inspect imports, not raw
+  substrings.
 
 ## Context for Codex
 
-D083 SHIPPED. Testimony v1 substrate operational:
+D084 SHIPPED. Construction / repair v1 substrate operational:
 
-- Speaker first-hand BeliefRecord → listener second-hand BeliefRecord
-  via TestimonySystem (BOOKKEEPING after BeliefFormationSystem).
-- Two-tick lag from perception (tick T witness → T+1 first-hand → T+2
-  second-hand). Cascade explosion structurally prevented by engine
-  `_run_phase` snapshot semantics.
-- Pure Chebyshev `<= TESTIMONY_RADIUS=2` contact geometry. No
-  `Senses` cap. No `settlement_query`. Gate 1 untouched.
-- Multiplicative integer confidence decay `floor(c * 7000 // 10000)`
-  with floor 1500. Below floor → no insertion.
-- Speaker rate-limit 4 insertions/tick; tied-tick lowest-handle wins.
-- Listener inherits speaker `attribution_override` literally — no
-  re-derivation (collapses to belief sync if re-derived; loses D037
-  reserved political-memory intent).
-- First-hand REPLACES second-hand on same `BeliefKey` (in
-  BeliefFormationSystem, not TestimonySystem).
-- Source-class-aware pruning at every drop scope; `source_class_rank`
-  3-tier (malformed=0, second_hand=1, first_hand=2). Confidence does
-  NOT outweigh rank.
-- 16-record second-hand quota inside 64-record global cap.
-- `consumes=frozenset()` — testimony copies BeliefRecord fields, no
-  ledger deref.
+- Ruined granary -> intact granary via per-structure
+  `RepairProgress` accumulator. One-granary-per-settlement
+  first-lock invariant from D068 holds; multi-granary support
+  is forward-compatible (running stockpile remainder tracked
+  per site).
+- `Phase.REACTION` subpass-1 self-gated. CombatSystem owns
+  subpass 0 (burn); RepairSystem owns subpass 1 (repair).
+  Subpass-disjointness IS the runtime discharge for shared
+  Structure / Stockpile write surfaces.
+- Shape S1 drain-on-start: MATERIAL_COST drained on start tick;
+  `accumulated_labor=0` at start IS the structural completion-
+  timing guard. Same-tick burn + start cannot complete regardless
+  of labor cohort size.
+- Pre-existing-progress completion eligibility: completion
+  branches on `world.get_component(...) is None`, NOT in-flight
+  accumulator. Earliest completion = T+1.
+- D068 storage contract preserved verbatim — Option A invariant
+  is automatic via existing `status != "ruined"` filter. NO
+  helper changes.
+- Producer events `structure_repair_started` /
+  `structure_repaired` carry `direct_causes=()` empty in v1.
+  Explicitly excluded from D076/D078/D079/D080 causal walks.
+- `consumes = frozenset()` — no ledger deref. Repair never reads
+  Belief / Witness state. AST import inspection enforces.
 - Singleton enforced via `isinstance()` at registration.
 
-The consumer-only milestone pattern (D080 → D081 → D082 → D083)
-remains intact: each layer adds an observer/interpreter without
-modifying its predecessor's events. Future producer/mutator work
-(construction/repair) would break this pattern deliberately and
-acknowledge D079 re-baselining risk.
+The producer/mutator milestone pattern (D084 first user) breaks
+cleanly from the consumer-only chain (D080 -> D083): instead of
+adding an observer/interpreter layer over existing events, D084
+adds a NEW state-change pathway with NEW events. D079 verdicts
+remain verbatim because the new events are NOT in any walk and
+the seeds carry no burns through the pipeline.
 
-D083's "provenance fields land in v1, not v2" rule and "source-class-
-aware pruning, NOT class quotas on top of class-blind pruning" rule
-should be lifted to project-wide review checklist for any future
-substrate consumer that multiplies records.
+D084's "drain-on-start over no-drain-on-start" rule and "pre-
+existing-progress-only completion check" rule should be lifted
+to project-wide review checklist for any future per-tick
+accumulator system that has both same-tick start and same-tick
+completion paths.
 
-## Test suite reference (post-D083, post-closeout-fix)
+## Test suite reference (post-D084)
 
 ```
-D083 unit:    77 passed, ~3s isolated  (73 base + 4 scheduler-level closeout-fix tests)
-D082 unit:    52 passed, ~1s isolated  (post-amendment)
-default tier: 651 passed, 23 deselected, 182.37s (3:02)
-              warm-cache local 3-run band: 0:53 / 3:02 / variable
+D084 unit:    76 passed in 1.69s   (focused run)
+D083 unit:    79 passed in ~2s     (no regression)
+D082 unit:    52 passed in ~1s     (no regression)
+D081 unit:    38 passed in ~2s     (no regression)
+default tier: 729 passed, 23 deselected, 63.24s
+              warm-cache local readings: 63s
               Trigger T amended threshold: 3:00 warm-cache local
               hard ceiling: 8:00 (CLAUDE.md)
-slow tier:    23 passed across runs; runtime band:
-                run #1 (pre-closeout-fix, alone)         = 254.41s (4:14)
-                run #2 (post-closeout-fix, parallel)     = TIMED OUT @ 600s
-                run #3 (post-closeout-fix, alone)        = 577.20s (9:37)
-              Run #3 EXCEEDS the documented 8:00 hard ceiling. Recorded
-              here as **environment variance**, NOT a fix-driven regression:
-              the closeout fix adds O(1) work at scheduler register-time
-              only (per-system, ≤30 calls per setup), with ZERO per-tick /
-              per-entity / per-event cost. Slow-tier fixtures are dominated
-              by 1500-tick simulation cost; no plausible mechanism for the
-              fix to slow them. Same Windows machine + same code shows
-              4:14 vs 9:37 across runs — variance is OS-load-driven.
-              **Action**: rerun slow tier before any commit/push gate that
-              depends on the hard ceiling. Do not commit slow-tier work
-              with run #3 as the only data point.
-D079 harness: verdicts unchanged — 2/3 EMERGENT → MET (verbatim baseline)
+slow tier:    23 passed, 729 deselected, 187.35s (3:07)
+              well under 8:00 hard ceiling
+D079 harness: verdicts unchanged — 2/3 EMERGENT -> MET (verbatim baseline)
+              SUPPLY_CHOKE EMERGENT depth=6
+              STRUCTURAL_UNDERSUPPLY EMERGENT depth=6
+              DISTANT_HAMLET ENGINEERED depth=3
 ```
 
-D083 added 73 unit tests + 0 slow-tier tests. TestimonySystem registered
-in D079 harness for regression evidence; verdicts unchanged.
-`hadar/sim/testimony.py` is the new production file; `hadar/sim/belief.py`
-extended with the controlled D082 amendment + shared pruning function.
-Spec at `D083_SPEC_DRAFT.md` v3 + DECISIONS.md D083 entry are the
-authoritative contract.
+D084 added 76 unit tests + 0 slow-tier tests. RepairSystem
+registered in D079 harness for regression evidence; verdicts
+unchanged. `hadar/sim/repair.py` is the new production module;
+spec at `D084_SPEC_DRAFT.md` v1.4-3 + DECISIONS.md D084 entry are
+the authoritative contract.
 
----
+## Files changed this session
 
-## 2026-05-07 ADDENDUM — D083 closeout-fix-2 (listener-busy gate, cross-system clobber)
+- `hadar/sim/repair.py` — NEW (RepairProgress, RepairSystem, 6
+  constants, singleton helper)
+- `hadar/sim/__init__.py` — exports added (9 D084 surface symbols)
+- `tools/run_phase4_exit_criterion.py` — `RepairSystem` import +
+  registration
+- `tests/test_d084_repair.py` — NEW (76 unit tests)
+- `DECISIONS.md` — D084 entry appended
+- `HANDOFF.md` — this rewrite
 
-### Session Summary
+`D084_SPEC_DRAFT.md` v1.4-3 remains untracked active spec at
+session end (per ops protocol — only committed at ship/closeout
+fold-in to a follow-on session).
 
-Session opened to commit the dirty D083 ship surface (HEAD `dd3dbb2`).
-Repo hygiene applied (`.codegraph/` ignored; `D083_SPEC_DRAFT.md` archived
-per D082 precedent). Initial D083 commit landed at `a1e162f` after
-verification (D083 77 passed, D082 52 passed, harness 2/3 EMERGENT
-verbatim).
+## Phase 4 sequencing (locked, post-D084)
 
-Post-commit, reviewer identified a same-tick clobber blocker:
-`BeliefFormationSystem` and `TestimonySystem` both write whole-component
-`UpdateComponent(BeliefIndex)` on the SAME listener in the SAME
-BOOKKEEPING phase whenever the listener simultaneously (a) has a
-WitnessLog record BFS will turn into first-hand AND (b) has an in-range
-speaker with a transmittable first-hand belief. Phase-commit semantics
-(`tick.py::_run_phase` snapshots reads, then commits in registration
-order) cause the later commit (TestimonySystem, registered after BFS)
-to clobber BFS's first-hand write — or raise
-`ComponentAlreadyPresentError` on a fresh listener.
-
-The singleton guard (closeout-fix-1) does NOT catch this: it bounds
-duplicate TestimonySystem instances, not cross-system collisions on the
-same component.
-
-Fix: system-local listener-busy gate inside `TestimonySystem.run`. A
-listener is "busy" if its `WitnessLog` has a record whose first-hand
-BeliefKey `(observer, event_id, 0)` is NOT yet in its first-hand
-`BeliefIndex` slice. TestimonySystem skips busy listeners; testimony
-resumes the next tick once BFS commits its first-hand record. Pure
-component reads — NO ledger deref (preserves `consumes=frozenset()` and
-the AST guard).
-
-Codex stress-tested (thread `019e022f-b2b7-79b1-9628-39adf9997bfe`):
-GREEN-LIGHT on the listener-busy "key-missing" predicate; rejected the
-coarse "any WitnessLog record" form (over-skip), the tick-window form
-(WitnessLog is monotonic, BFS processes older unprocessed records too),
-and the engine-wide additive-merge command (correct architecturally but
-too large for closeout — defer until a third writer arrives).
-
-Closeout-fix-2 is **not** a new D-decision (per Codex): no new testimony
-mechanism, no new causal source, no new ledger dependency, no new phase
-boundary. It exists solely to preserve the existing v3 contract under
-locked phase-commit semantics.
-
-### Files touched in closeout-fix-2
-
-- `hadar/sim/testimony.py` — `WitnessLog` added to imports + `reads`;
-  busy-listener pre-pass in `run()`; per-listener skip in inner loop
-  before `_contact` check.
-- `tests/test_d083_testimony.py` — two tests added at the tail of
-  section 7 (Phase ordering / engine semantics):
-  `test_listener_clobber_first_hand_vs_second_hand_same_tick_d083_closeout`
-  and `test_listener_receives_testimony_next_tick_after_bfs_completes_d083_closeout`.
-- `tests/test_d081_witness_expansion.py` — Trigger F/G permitted-list
-  extended to include `testimony.py`. Strictly narrower exemption than
-  `belief.py` (key-presence read only, no `read_belief_inputs`).
-- `D083_SPEC_DRAFT.md` — Appendix G `closeout-fix-2` entry.
-- `DECISIONS.md` — closeout-fix-2 verification block + generalizable
-  rule 11 (cross-system whole-component write collisions).
-
-### Test reference (post-closeout-fix-2)
-
-```
-D083 unit:    79 passed, ~2s isolated  (77 prior + 2 closeout-fix-2 tests)
-D082 unit:    52 passed, ~1s isolated  (no regression)
-default tier: 653 passed, 23 deselected, 51.10s
-D079 harness: verdicts unchanged — 2/3 EMERGENT → MET (verbatim baseline)
-slow tier:    RERUN STILL PENDING (push gate)
-```
-
-### Trigger watch (post-closeout-fix-2)
-
-- Trigger D083-H verdict drift: NONE. Harness 2/3 EMERGENT verbatim.
-- Trigger D083-B/C: still structural — `consumes=frozenset()`,
-  `writes={BeliefIndex}`.
-- Trigger D083-N (settlement_query reads): PASS.
-- Trigger D083-M (NEW, locked under closeout-fix-2): if
-  `PerceptionSystem` is ever extended to write WitnessRecords for
-  kinds outside `PHASE_4_D081_WITNESSED_KINDS`, revisit listener-busy
-  predicate (over-skip risk Codex flagged).
-- D081 Trigger F/G: permitted-list extension granted with explicit
-  rationale (key-presence read only, no content access).
-
-### Open Problems / Next Session Should
-
-1. **D083 ship**: COMMITTED at `a1e162f`.
-2. **D083 closeout-fix-2**: COMMITTED at `5286f23`.
-3. **Doc-cleanup follow-up** (this addendum's wording + testimony.py
-   inline comment): committed alongside this addendum revision (see
-   most-recent commit).
-4. **Push gate**: slow-tier `pytest -m slow tests/` rerun-before-push is
-   STILL PENDING. Run before any push to `origin/main`.
-5. **D084 implementation gate**: still BLOCKED. One gate remains —
-   slow-tier rerun-before-push. Once green, push the three local
-   commits and D084 implementation may begin per
-   `D084_SPEC_DRAFT.md` v1.4-3 (untracked, GREEN-LIT).
+1. D080 (faction reputation v1) — SHIPPED 2026-05-05.
+2. D081 (witness expansion v1) — SHIPPED + CLOSED 2026-05-05.
+3. D082 (belief v1 / D036 v0) — SHIPPED + CLOSED 2026-05-05.
+4. D083 (testimony v1 / D037 v1) — SHIPPED + CLOSED 2026-05-06.
+5. D084 (construction / repair v1) — SHIPPED + CLOSED 2026-05-07.
+6. Next milestone TBD pending Codex scope consult (sixth pass).

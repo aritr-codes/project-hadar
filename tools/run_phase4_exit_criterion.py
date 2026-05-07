@@ -77,6 +77,7 @@ from hadar.sim import (
     PartOfSettlement,
     PerceptionSystem,
     Position,
+    RepairSystem,
     ResidentOf,
     SettlementEmigrationSystem,
     SettlementIdentity,
@@ -314,6 +315,13 @@ def register_phase4_economic_systems(sched: TickScheduler) -> None:
     # verdicts (Trigger H for D081, Trigger G for D082).
     sched.register(PerceptionSystem())
     sched.register(BeliefFormationSystem())
+    # D084 — registered for regression evidence. RepairSystem fires only on
+    # ruined granaries; D079 seeds carry no settlement burns through the
+    # pipeline, so RepairSystem's per-tick contribution is structurally [].
+    # Verdicts must remain identical to the locked baseline (Trigger D084-H).
+    # Phase = REACTION; subpass-1 self-gated. Producer events stay outside
+    # phase-4 causal walks per spec §8.2 / Trigger D084-K.
+    sched.register(RepairSystem())
     # D083 — registered for regression evidence. TestimonySystem propagates
     # second-hand BeliefRecord on listeners within TESTIMONY_RADIUS=2
     # Chebyshev. D079 seeds have no settlement-adjacent observer cohorts

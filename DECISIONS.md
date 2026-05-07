@@ -5284,3 +5284,266 @@ D083 trigger watch (post-fix-2):
 
 ---
 
+## 2026-05-07 — D084: Construction / repair v1 — granary repair, in-place, site-anchored, Phase.REACTION subpass-1 self-gated
+
+D084 SHIPPED + CLOSED — Codex GREEN-LIGHT on `D084_SPEC_DRAFT.md`
+v1.4 + v1.4-3. First producer/mutator milestone after the four-layer
+consumer-only chain (D080 -> D081 -> D082 -> D083). Ruined granary
+returns to intact via a per-structure `RepairProgress` accumulator.
+Single system, single phase placement, single subpass, single
+material kind (generic Stockpile), single structure kind (granary).
+No off-site work, no INTENT cognition, no Belief / Witness coupling,
+no causal-walk inclusion. D068 storage-protection contract preserved
+verbatim — Option A invariant runs through existing `status !=
+"ruined"` filter without any helper change.
+
+- Module: `hadar/sim/repair.py` (NEW)
+  - `RepairProgress` (frozen dataclass, 4 fields locked v1):
+    `accumulated_labor`, `materials_invested`, `started_tick`,
+    `last_accrual_tick`. Field set is locked — D084-O trigger fires
+    on extension. Lives on the Structure entity.
+  - `RepairSystem(System)`:
+    - `phase = Phase.REACTION`, self-gated to `ctx.subpass == 1`.
+    - `reads = {Structure, GranaryStorage, Stockpile,
+      PartOfSettlement, RepairProgress, ResidentOf, Vitality, Hunger,
+      SpeciesTraits, Age}` — five `labor_force`-transitive types
+      declared per v1.4 amendment v1.4-1 (D082 closeout reads-honesty
+      discipline). `SettlementLifecycle` deliberately NOT in reads;
+      site-occupancy filter is implicit via empty `labor_force` for
+      abandoned/ruined sites.
+    - `writes = {Stockpile, Structure, RepairProgress}`.
+    - `emits = {"structure_repair_started", "structure_repaired"}`.
+    - `consumes = frozenset()` — no ledger deref (D084-B trigger
+      guard).
+    - `validate_registration` enforces singleton via `isinstance()`
+      so subclasses also trip the guard (D083 v3-3 inheritance).
+    - Structure iteration: walks `world.query(Structure)` directly,
+      filters `kind=="granary" AND status=="ruined"`, deterministic
+      `(handle.id, handle.generation)` sort. PartOfSettlement read
+      gives the site handle for stockpile / labor_force lookup.
+  - Constants (Appendix A):
+    - `LABOR_PER_WORKER_PER_TICK = 10`
+    - `MATERIAL_COST_PER_INTEGRITY_TICK = 5`
+    - `MIN_LABOR_FOR_REPAIR = 1`
+    - `REPAIR_LAPSE_TICKS = 5`
+    - `REPAIR_COMPLETION_THRESHOLD = 1000`
+    - `GRANARY_RESTORED_INTEGRITY = 10000`
+  - `assert_singleton_repair_system(systems)` — `isinstance()`-based
+    singleton helper, mirrors `assert_singleton_testimony_system`.
+
+- Branch logic (Appendix C, §5.8 / §5.8.1):
+  - `existing_progress is None` -> **start branch**. Preconditions:
+    `stockpile.quantity >= MATERIAL_COST_PER_INTEGRITY_TICK` AND
+    `len(labor_force) >= MIN_LABOR_FOR_REPAIR`. Atomic LinkedAction:
+    `AddComponent(RepairProgress(accumulated_labor=0,
+    materials_invested=MATERIAL_COST, started_tick=ctx.tick,
+    last_accrual_tick=ctx.tick))` + `UpdateComponent(Stockpile,
+    quantity-MATERIAL_COST)` + `EmitEvent("structure_repair_started",
+    payload)`.
+    `accumulated_labor=0` at start IS the structural completion-
+    timing guard — same-tick burn + start cannot complete regardless
+    of any labor_count or threshold tune (Shape S1 lock).
+  - `existing_progress is not None` -> **accrue branch**. Has labor
+    AND has material -> accrue `LABOR_PER_WORKER_PER_TICK *
+    labor_count` and drain one `MATERIAL_COST_PER_INTEGRITY_TICK`.
+    Complete (atomic LinkedAction with `UpdateComponent(Structure
+    status=intact, integrity=GRANARY_RESTORED_INTEGRITY)` +
+    `RemoveComponent(RepairProgress)` + drain + emit
+    `"structure_repaired"`) iff post-accrual `accumulated_labor >=
+    REPAIR_COMPLETION_THRESHOLD`. Otherwise emit
+    `UpdateComponent(RepairProgress)` + standalone Stockpile drain.
+    No labor or no material -> no Stockpile drain, no progress
+    update, lapse check `(ctx.tick - last_accrual_tick) >=
+    REPAIR_LAPSE_TICKS` -> `RemoveComponent(RepairProgress)`.
+
+- Same-tick burn -> repair-start (Policy A locked, §5.6):
+  CombatSystem subpass 0 burns intact -> ruined and commits;
+  RepairSystem subpass 1 reads committed ruined-state and starts
+  repair the SAME tick. Ledger holds both `structure_destroyed`
+  (subpass 0) and `structure_repair_started` (subpass 1). Subpass-
+  disjointness is the runtime discharge for the shared Structure /
+  Stockpile write surface — both systems self-gate by subpass, so
+  contract `writes` overlap is structurally harmless. Policy B
+  (provenance guard) and Policy C (move repair to BOOKKEEPING) were
+  rejected by Codex as more expensive.
+
+- Completion-timing rule (§5.8 / v1.2-2):
+  Completion eligibility branches on `world.get_component(granary,
+  RepairProgress) is None`, i.e. PRE-EXISTING progress at phase-
+  start. Progress added in this same subpass-1 run cannot complete
+  in the same run. Earliest completion = T+1.
+
+- Capacity / status hazard (Option A invariant, §3 / §10.1):
+  `Structure.status` enum unchanged: `{"intact", "damaged", "ruined"}`.
+  No `"under_repair"`. No second progress marker. D068 helpers
+  (`granaries_for_settlement`, `total_granary_capacity`,
+  `effective_storage_protection`) untouched — they already filter
+  by `status != "ruined"`, so a ruined-with-RepairProgress granary
+  contributes zero capacity automatically. Mid-repair stockpile is
+  fully exposed; capacity flips back to full on completion.
+
+- Producer-event policy (§8):
+  `direct_causes=()` empty in v1. Both events are producer-side
+  narrative records, NOT load-bearing causality. Explicitly
+  excluded from D076/D078/D079/D080 causal walks (§8.2; analog of
+  D080 honesty lock + D083-Q exclusion). If a future narrative
+  consumer wants them in walks, that is a NEW D-decision.
+
+- Test surface: `tests/test_d084_repair.py` — 76 unit tests, 1.69s
+  focused, organized by spec §10:
+  - 8 status / capacity hazard (Option A invariant)
+  - 8 RepairProgress lifecycle (start, accrue, lapse, atomic completion)
+  - 6 subpass disjointness with CombatSystem (Policy A) — including
+    ledger ordering (#63), Policy A asymmetry (#64), no double
+    Structure write per subpass (#67)
+  - 10 Stockpile drain — including same-tick fire-loss + repair-drain
+    ordering (#26a), insufficient post-fire-loss block (#26c)
+  - 5 event emission — once-per-lifecycle, empty `direct_causes`,
+    no `structure_repair_lapsed` event in v1
+  - 3 singleton — same-class, subclass-via-isinstance, single-OK
+  - 2 player-not-privileged
+  - 11 no-Gate-1 / no-belief-coupling guards + honest reads (AST
+    import inspection, contract-tests for reads/writes/emits/consumes)
+  - 4 D068/D072 helper regression
+  - 4 determinism / regression — including AST guard for
+    `ctx.rng` absence
+  - 2 no-walk inclusion (harness AST scan)
+  - 6 subpass discipline — empty/active/empty per subpass, no
+    `reaction_cap_hit`, no duplicate emit/drain across subpasses
+  - 3 same-tick Policy A explicit
+  - 5 completion-timing rule — huge-labor cohort cannot complete on
+    burn tick (#65), earliest-completion = T+1 (#69), pre-existing-
+    progress required for completion (#68)
+
+- D079 harness (`tools/run_phase4_exit_criterion.py`): RepairSystem
+  registered at REACTION between AbsorptionSystem/FoundingSystem and
+  the rest of the harness pipeline. Verdicts unchanged (verbatim
+  baseline):
+  ```
+  SUPPLY_CHOKE             EMERGENT     depth=6
+  STRUCTURAL_UNDERSUPPLY   EMERGENT     depth=6
+  DISTANT_HAMLET           ENGINEERED   depth=3
+  SUITE VERDICT: 2 of 3 EMERGENT -> phase-4 exit criterion MET
+  ```
+  D079 seeds carry no settlement burns, so RepairSystem's per-tick
+  contribution is structurally `[]` — registration is regression
+  evidence only (Trigger D084-H).
+
+- Verification gates (all green):
+  ```
+  D084 unit tests:       76 passed in 1.69s   (focused run)
+  D083 unit tests:       79 passed in ~2s     (no regression)
+  D082 unit tests:       52 passed in ~1s     (no regression)
+  D081 unit tests:       38 passed in ~2s     (no regression)
+  default suite:         729 passed, 23 deselected, 63.24s
+  D079 phase-4 harness:  verbatim — 2/3 EMERGENT -> MET
+  slow tier:             23 passed, 729 deselected, 187.35s (3:07)
+  ```
+  D084 added +76 unit tests (653 -> 729 default-tier total). Slow-
+  tier runtime is well inside the 8:00 hard ceiling.
+
+- Trigger watch (post-D084):
+  - Trigger D084-A (new `Structure.status` value): NONE.
+  - Trigger D084-B/C: structural — `consumes=frozenset()`, `writes`
+    constrained to `{Stockpile, Structure, RepairProgress}`.
+  - Trigger D084-D: structural — `emits` constrained to
+    `{"structure_repair_started", "structure_repaired"}`.
+  - Trigger D084-G (Gate-1 violation): PASS — only `labor_force`
+    from `settlement_query` is imported; no `present_population`,
+    no off-site builders. AST import inspection covered by §10.8.
+  - Trigger D084-H (D076/D078/D079/D080 verdict drift): NONE.
+    Verdicts verbatim across SUPPLY_CHOKE / STRUCTURAL_UNDERSUPPLY
+    / DISTANT_HAMLET.
+  - Trigger D084-I (Belief / Witness coupling): PASS — no import
+    of `WitnessLog` / `BeliefIndex` / `BeliefRecord` /
+    `TestimonySystem` / `read_belief_inputs` / `WitnessRecord`.
+  - Trigger D084-J (RNG): PASS — AST grep for `ctx.rng` clean.
+  - Trigger D084-K (causal-walk inclusion): PASS — harness AST
+    scan confirms `structure_repair_started` /
+    `structure_repaired` are NOT referenced as walk kinds.
+  - Trigger D084-L (phase placement drift): NONE — `Phase.REACTION`
+    locked.
+  - Trigger D084-O (RepairProgress field-set extension): NONE.
+
+**Generalizable rules promoted under D084**:
+
+1. **Drain-on-start (Shape S1) over no-drain-on-start (Shape S2) for
+   any tick-counted accumulator.** When a per-tick accumulator
+   tracks materials and the start tick is one of N consumption
+   ticks, drain on start. Symmetry is the load-bearing property:
+   `materials_invested == (ctx.tick - started_tick + 1) *
+   COST_PER_TICK` exactly, no off-by-one. Off-by-one fence-post
+   bugs are predictable and avoidable by paying the start cost up
+   front. Codex Q12c stress-test outcome on D084 picks S1.
+
+2. **Initialize labor accumulator at zero, even when start-tick has
+   labor.** When same-tick burn + start is allowed (Policy A) AND
+   completion would otherwise be reachable in one accrual, the
+   start-tick `accumulated_labor=0` is the structural completion-
+   timing guard. NEVER credit start-tick labor regardless of
+   labor_count. Drain start-tick material (S1 above) but NOT
+   start-tick labor. Same-tick burn -> rebuild becomes structurally
+   impossible without a separate explicit T+1 minimum-distance
+   guard.
+
+3. **Pre-existing-progress-only completion check.** When a per-
+   structure lifecycle accumulator can be added AND completed in
+   the same subpass run, completion eligibility MUST branch on
+   `world.get_component(handle, ProgressType) is None`, NOT on the
+   in-flight accumulator value. Phase-start snapshot reads are the
+   semantic boundary. Avoids "started_at_T + completed_at_T" same-
+   tick narrative absurdity.
+
+4. **Subpass-disjointness as runtime discharge for shared write
+   surfaces.** When two systems in the same Phase share component
+   writes (e.g., Structure, Stockpile), self-gating by `ctx.subpass`
+   discharges the contract overlap at runtime. Both systems can
+   declare overlapping `writes` frozensets; no commit-order
+   collision occurs because phase commits commit AFTER each subpass
+   ends. This is the small fix; engine-level mutex over write sets
+   is the large fix and is deferred until a third writer joins.
+
+5. **Helper-transitive read declarations are part of the contract.**
+   When a system imports a named query helper (D062 discipline,
+   `labor_force` etc.), the system's `reads` must declare ALL
+   transitive component types the helper dereferences, not just
+   the surface helper-return type. Collisions and cache invalidation
+   correctness depend on the full read set being honest. (D082
+   closeout reads-honesty discipline lifted to general rule by
+   D084 v1.4 amendment v1.4-1.)
+
+6. **Producer events stay outside causal walks unless explicitly
+   wired.** Repair lifecycle events are observers' narrative
+   evidence ("the granary was rebuilt"), not causal inputs to
+   collapse classifiers. D076/D078/D079/D080 walks classify
+   economic-collapse causes (forage, supply, hunger, predation,
+   raid). Construction is not a collapse cause. Future inclusion
+   is a NEW D-decision, NEVER a silent harness baseline change.
+   Lifts D080 honesty lock + D083-Q exclusion to a project-wide
+   walk-policy default.
+
+7. **Capacity-as-binary-of-status preserves D068 storage contract
+   without helper changes.** Option A: capacity helpers filter on
+   `Structure.status`; in-progress repair leaves status at
+   `"ruined"`; existing helpers therefore deliver Option A
+   automatically with zero changes. Adding an `"under_repair"`
+   status would have rippled into D068 helpers AND every consumer
+   of `granaries_for_settlement`. Resist the temptation to widen
+   enums when the capacity outcome is structurally derivable from
+   existing status values.
+
+8. **AST-grep test guards must inspect imports, not raw substrings.**
+   When asserting "module X does not import Y", parse the AST and
+   walk `Import` / `ImportFrom` nodes. Substring scans false-positive
+   on docstrings, comments, and string literals (e.g., a docstring
+   mentioning `present_population` as a forbidden surface). D084's
+   §10.8 uses `_imported_names(ast.parse(src))` and accepts
+   docstrings that name forbidden surfaces by reason, not by import.
+
+**HANDOFF.md cross-reference**: 2026-05-07 HANDOFF entry records
+D084 SHIPPED end-to-end with implementation pass details, Codex
+spec-pass v1.4 + v1.4-3 history, test counts, and verdict
+regression evidence.
+
+---
+
