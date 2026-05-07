@@ -843,6 +843,116 @@ def test_same_tick_cascade_impossible():
     assert len(cmds) == 0
 
 
+def test_listener_clobber_first_hand_vs_second_hand_same_tick_d083_closeout():
+    """D083 closeout-fix-2 regression: listener forms first-hand from WitnessLog
+    AND has an in-range speaker with transmittable first-hand belief in the
+    SAME BOOKKEEPING phase. Without the busy-listener gate, both writers
+    (BeliefFormationSystem + TestimonySystem) emit whole-component
+    UpdateComponent / AddComponent on BeliefIndex against the phase-start
+    snapshot, and the later commit clobbers BFS's new first-hand record
+    (or raises ComponentAlreadyPresentError when the listener had no prior
+    BeliefIndex).
+
+    Post-fix contract: TestimonySystem skips the busy listener this tick.
+    BFS's first-hand commits cleanly. No exception. No clobber. The paired
+    test ``...next_tick_after_bfs...`` covers testimony resuming next tick.
+
+    Singleton guard alone does NOT catch this — same hazard (whole-component
+    replacement), different surface (cross-system, not duplicate TestimonySystem).
+    """
+    world, sched = _build_world(with_belief=True, with_testimony=True)
+    speaker = spawn_creature(world, "deer", Position(5, 5))
+    listener = spawn_creature(world, "deer", Position(6, 5))  # cheb=1, in radius
+
+    _set_belief_index(world, speaker, (
+        _first_hand(about=100, conf=8000, tick=0, kind="died"),
+    ))
+
+    victim = spawn_creature(world, "deer", Position(6, 5))
+    killer = spawn_creature(world, "wolf", Position(6, 5))
+    new_event = world.ledger.emit(
+        tick=0, phase=Phase.RESOLUTION,
+        actor=killer, subjects=(victim,),
+        kind="died", location=(6, 5),
+        payload={"cause": "predation"},
+    )
+
+    world.components.setdefault(WitnessLog, {})[listener] = WitnessLog(records=(
+        WitnessRecord(
+            event_id=new_event.id, observed_at_tick=0, confidence=9000,
+            observed_aspects=(ASPECT_EVENT_KIND, ASPECT_ACTOR_KIND, ASPECT_LOCATION),
+        ),
+    ))
+
+    sched.step()  # BFS forms first-hand; TestimonySystem skips busy listener.
+
+    listener_idx = world.get_component(listener, BeliefIndex)
+    assert listener_idx is not None
+    by_class = {(br.about_event_id, br.source_class) for br in listener_idx.records}
+
+    assert (new_event.id, SOURCE_CLASS_FIRST_HAND) in by_class, (
+        f"listener missing newly formed first-hand belief about event "
+        f"{new_event.id}; clobber regression. records={listener_idx.records!r}"
+    )
+    # Same-tick second-hand intentionally suppressed by busy gate; resumes
+    # next tick (covered by paired resume test).
+    assert (100, SOURCE_CLASS_SECOND_HAND) not in by_class, (
+        f"listener received same-tick second-hand belief while first-hand "
+        f"was forming — busy-listener gate failed. "
+        f"records={listener_idx.records!r}"
+    )
+
+
+def test_listener_receives_testimony_next_tick_after_bfs_completes_d083_closeout():
+    """Pair to listener_clobber test (D083 closeout-fix-2). Tick T listener
+    forms first-hand from WitnessLog; TestimonySystem skips the busy listener.
+    Tick T+1 the WitnessLog record's first-hand key now lives in the listener's
+    BeliefIndex, busy predicate clears, and TestimonySystem propagates the
+    speaker's transmittable belief.
+    """
+    world, sched = _build_world(with_belief=True, with_testimony=True)
+    speaker = spawn_creature(world, "deer", Position(5, 5))
+    listener = spawn_creature(world, "deer", Position(6, 5))
+
+    _set_belief_index(world, speaker, (
+        _first_hand(about=100, conf=8000, tick=0, kind="died"),
+    ))
+
+    victim = spawn_creature(world, "deer", Position(6, 5))
+    killer = spawn_creature(world, "wolf", Position(6, 5))
+    new_event = world.ledger.emit(
+        tick=0, phase=Phase.RESOLUTION,
+        actor=killer, subjects=(victim,),
+        kind="died", location=(6, 5),
+        payload={"cause": "predation"},
+    )
+
+    world.components.setdefault(WitnessLog, {})[listener] = WitnessLog(records=(
+        WitnessRecord(
+            event_id=new_event.id, observed_at_tick=0, confidence=9000,
+            observed_aspects=(ASPECT_EVENT_KIND, ASPECT_ACTOR_KIND, ASPECT_LOCATION),
+        ),
+    ))
+
+    sched.step()  # tick 0->1: first-hand forms, testimony skipped.
+    listener_idx = world.get_component(listener, BeliefIndex)
+    assert listener_idx is not None
+    by_class = {(br.about_event_id, br.source_class) for br in listener_idx.records}
+    assert (new_event.id, SOURCE_CLASS_FIRST_HAND) in by_class
+    assert (100, SOURCE_CLASS_SECOND_HAND) not in by_class
+
+    sched.step()  # tick 1->2: busy predicate clears; testimony fires.
+    listener_idx = world.get_component(listener, BeliefIndex)
+    by_class = {(br.about_event_id, br.source_class) for br in listener_idx.records}
+    assert (new_event.id, SOURCE_CLASS_FIRST_HAND) in by_class, (
+        f"first-hand belief lost between ticks. records={listener_idx.records!r}"
+    )
+    assert (100, SOURCE_CLASS_SECOND_HAND) in by_class, (
+        f"testimony did not resume after BFS completed first-hand formation. "
+        f"records={listener_idx.records!r}"
+    )
+
+
 def test_testimony_system_phase_is_bookkeeping():
     """Test 48: phase contract."""
     sys = TestimonySystem()

@@ -674,6 +674,14 @@ def test_witness_log_event_id_not_consumed_outside_perception_or_narration():
       explicitly NOT violated: belief reads WitnessLog only via mask-safe
       `read_belief_inputs`, runs in BOOKKEEPING with one-tick lag, NEVER
       drives INTENT, NEVER enters D076/D078/D079/D080 causal walks).
+    - `hadar/sim/testimony.py` — D083 closeout-fix-2 listener-busy gate.
+      Reads ONLY WitnessLog.records' event_id keys for cross-system write
+      coordination with BeliefFormationSystem (preventing whole-component
+      BeliefIndex clobber in the same BOOKKEEPING phase). NEVER calls
+      `read_belief_inputs` / `ledger.get`; NEVER dereferences witness
+      content (kind / aspects / payload); NEVER drives INTENT; NEVER
+      enters D076/D078/D079/D080 causal walks. Strictly narrower than
+      `belief.py` — key-presence only, no content read.
 
     Any other production module reading these structures means a system
     is consuming witness state. D081 forbids this in v1 (Trigger F/G).
@@ -684,6 +692,7 @@ def test_witness_log_event_id_not_consumed_outside_perception_or_narration():
         "components.py",
         "__init__.py",
         "belief.py",
+        "testimony.py",
     }
     sentinels = ("WitnessLog", "WitnessRecord", "narrate_witnessed_event")
 
@@ -730,6 +739,7 @@ def test_aliased_import_alias_caught_by_module_attribute_scan():
         "components.py",
         "__init__.py",
         "belief.py",  # D082 interpretation consumer — see permitted-list rationale above.
+        "testimony.py",  # D083 closeout-fix-2 listener-busy gate — see permitted-list rationale above.
     }
     for path in sim_dir.glob("*.py"):
         if path.name in permitted:

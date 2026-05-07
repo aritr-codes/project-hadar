@@ -5200,6 +5200,72 @@ D083 trigger watch:
 - Trigger D083-N (settlement_query reads): structural — AST grep guard PASS.
 - D082 trigger A/O/S/V check under D083 amendment: ALL clean.
 
+**Closeout fix-2 verification** (2026-05-07, listener-busy gate / cross-system clobber):
+
+Bug discovered post-ship-2 by reviewer: same hazard as closeout-fix-1
+(whole-component `UpdateComponent(BeliefIndex)` write collision)
+on a different surface — between `BeliefFormationSystem` and
+`TestimonySystem` on the SAME listener in the SAME BOOKKEEPING
+phase, NOT between two TestimonySystem instances. Both systems
+read phase-start state, both emit `UpdateComponent` /
+`AddComponent(BeliefIndex)`, and the later commit (TestimonySystem,
+registered after BFS) clobbers BFS's first-hand write — or raises
+`ComponentAlreadyPresentError` on a fresh listener (both systems
+return `AddComponent`).
+
+Fix predicate (per Codex GREEN-LIGHT thread
+`019e022f-b2b7-79b1-9628-39adf9997bfe`): system-local listener-busy
+gate inside `TestimonySystem.run`. A listener is "busy" if its
+`WitnessLog` contains a record whose first-hand BeliefKey
+`(observer, event_id, interpretation_version=0)` is not yet present
+in the listener's first-hand `BeliefIndex` slice. TestimonySystem
+skips busy listeners; the listener resumes receiving testimony the
+next tick once BFS commits its first-hand record (key now present,
+predicate clears).
+
+Why NOT a new D-decision: predicate exists solely to preserve the
+existing v3 contract under locked phase-commit semantics. No new
+testimony mechanism, no new causal source, no new ledger
+dependency, no new phase boundary.
+
+Files touched in closeout fix-2:
+- `hadar/sim/testimony.py` — busy-listener pre-pass + per-listener
+  skip in `run()`; `WitnessLog` added to `reads` and imports.
+- `tests/test_d083_testimony.py` — two tests added: clobber
+  regression + next-tick resume.
+- `tests/test_d081_witness_expansion.py` — Trigger F/G permitted
+  list extended to include `testimony.py`. Strictly narrower
+  exemption than `belief.py`: testimony reads ONLY `WitnessLog
+  .records` event-id keys for write-coordination, never
+  `read_belief_inputs`, never any record content field.
+- `D083_SPEC_DRAFT.md` — Appendix G `closeout-fix-2` entry.
+
+```
+D083 unit tests:       79 passed (77 prior + 2 closeout-fix-2 tests)
+D082 unit tests:       52 passed (no regression)
+default suite:         653 passed, 23 deselected, 51.10s
+D079 phase-4 harness:  verbatim — 2/3 EMERGENT -> MET
+slow tier:             RERUN STILL PENDING (push gate)
+```
+
+Locked over-skip risk (Codex stress-test outcome): a `WitnessLog`
+record whose ledger event kind falls outside
+`PHASE_4_D081_WITNESSED_KINDS` would never become first-hand and
+would block testimony for that listener until pruned. For v1 the
+risk is theoretical because `PerceptionSystem` writes
+WitnessRecords ONLY for kinds in `PHASE_4_D081_WITNESSED_KINDS`. If
+`PerceptionSystem` is ever extended to write a wider kind set,
+**Trigger D083-M** (new): revisit listener-busy predicate.
+
+D083 trigger watch (post-fix-2):
+- Trigger D083-H verdict drift: NONE. Harness 2/3 EMERGENT
+  verbatim.
+- Trigger D083-B/C: still structural —
+  `consumes=frozenset()` (no ledger deref); `writes={BeliefIndex}`.
+- Trigger D083-N (settlement_query reads): PASS.
+- D081 Trigger F/G: permitted-list extension granted with explicit
+  rationale (key-presence read only).
+
 **Generalizable rules promoted**:
 
 1. **Provenance fields land in v1, not v2.** When a new substrate consumer can multiply records, source/hop metadata is structural, not optional. Confidence bands alone cannot distinguish first-hand from hearsay under prune pressure. Codex named "provenance collapse" as the failure mode if added later.
@@ -5212,8 +5278,9 @@ D083 trigger watch:
 8. **Avoid coupling to fields the system does not actually use.** `Senses` in `TestimonySystem.reads` bought no hearing safety because `Senses.sight_radius` is the only field; it added a Gate-1-creep risk via future site-mutated sight. Reads sets should only declare components the system structurally needs; speculative inclusions create coupling without payoff.
 9. **`isinstance()` over `type()` for invariant guards.** A subclass extension is a legitimate code pattern; an invariant guard that uses exact-type equality permits trivial bypass via inheritance. Use `isinstance()` for guards intended to hold across the inheritance graph.
 10. **Source-class rank for malformed records: drop first, never preserve.** Production pruning structurally demotes malformed provenance to rank 0 (drops before all valid records); test/debug helpers raise. Production never silently preserves malformed records under prune pressure.
+11. **Cross-system whole-component write collisions need a system-local eligibility gate, not an engine-wide merge command.** When two systems in the same phase emit whole-component `UpdateComponent` / `AddComponent` on the same component for the same entity, the later commit clobbers the earlier (or raises `ComponentAlreadyPresentError`). Singleton guards catch duplicate instances of one system; they do NOT catch cross-system collisions. The minimal fix is a system-local listener/target eligibility predicate that mirrors the other system's firing condition WITHOUT crossing locked layer contracts (no ledger deref where forbidden, no causality reads where forbidden). An engine-wide additive-merge command shape is correct architecturally but is too large for a closeout fix; defer until a third writer arrives with the same hazard. Codex GREEN-LIGHT on D083 closeout-fix-2.
 
-**HANDOFF.md cross-reference**: 2026-05-06 HANDOFF entry records D083 SHIPPED end-to-end with implementation pass details, Codex spec-pass v1 + v2 history, test counts, and verdict regression evidence.
+**HANDOFF.md cross-reference**: 2026-05-06 HANDOFF entry records D083 SHIPPED end-to-end with implementation pass details, Codex spec-pass v1 + v2 history, test counts, and verdict regression evidence; 2026-05-07 closeout-fix-2 entry records the listener-busy gate (cross-system clobber).
 
 ---
 

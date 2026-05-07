@@ -313,3 +313,103 @@ in D079 harness for regression evidence; verdicts unchanged.
 extended with the controlled D082 amendment + shared pruning function.
 Spec at `D083_SPEC_DRAFT.md` v3 + DECISIONS.md D083 entry are the
 authoritative contract.
+
+---
+
+## 2026-05-07 ADDENDUM — D083 closeout-fix-2 (listener-busy gate, cross-system clobber)
+
+### Session Summary
+
+Session opened to commit the dirty D083 ship surface (HEAD `dd3dbb2`).
+Repo hygiene applied (`.codegraph/` ignored; `D083_SPEC_DRAFT.md` archived
+per D082 precedent). Initial D083 commit landed at `a1e162f` after
+verification (D083 77 passed, D082 52 passed, harness 2/3 EMERGENT
+verbatim).
+
+Post-commit, reviewer identified a same-tick clobber blocker:
+`BeliefFormationSystem` and `TestimonySystem` both write whole-component
+`UpdateComponent(BeliefIndex)` on the SAME listener in the SAME
+BOOKKEEPING phase whenever the listener simultaneously (a) has a
+WitnessLog record BFS will turn into first-hand AND (b) has an in-range
+speaker with a transmittable first-hand belief. Phase-commit semantics
+(`tick.py::_run_phase` snapshots reads, then commits in registration
+order) cause the later commit (TestimonySystem, registered after BFS)
+to clobber BFS's first-hand write — or raise
+`ComponentAlreadyPresentError` on a fresh listener.
+
+The singleton guard (closeout-fix-1) does NOT catch this: it bounds
+duplicate TestimonySystem instances, not cross-system collisions on the
+same component.
+
+Fix: system-local listener-busy gate inside `TestimonySystem.run`. A
+listener is "busy" if its `WitnessLog` has a record whose first-hand
+BeliefKey `(observer, event_id, 0)` is NOT yet in its first-hand
+`BeliefIndex` slice. TestimonySystem skips busy listeners; testimony
+resumes the next tick once BFS commits its first-hand record. Pure
+component reads — NO ledger deref (preserves `consumes=frozenset()` and
+the AST guard).
+
+Codex stress-tested (thread `019e022f-b2b7-79b1-9628-39adf9997bfe`):
+GREEN-LIGHT on the listener-busy "key-missing" predicate; rejected the
+coarse "any WitnessLog record" form (over-skip), the tick-window form
+(WitnessLog is monotonic, BFS processes older unprocessed records too),
+and the engine-wide additive-merge command (correct architecturally but
+too large for closeout — defer until a third writer arrives).
+
+Closeout-fix-2 is **not** a new D-decision (per Codex): no new testimony
+mechanism, no new causal source, no new ledger dependency, no new phase
+boundary. It exists solely to preserve the existing v3 contract under
+locked phase-commit semantics.
+
+### Files touched in closeout-fix-2
+
+- `hadar/sim/testimony.py` — `WitnessLog` added to imports + `reads`;
+  busy-listener pre-pass in `run()`; per-listener skip in inner loop
+  before `_contact` check.
+- `tests/test_d083_testimony.py` — two tests added at the tail of
+  section 7 (Phase ordering / engine semantics):
+  `test_listener_clobber_first_hand_vs_second_hand_same_tick_d083_closeout`
+  and `test_listener_receives_testimony_next_tick_after_bfs_completes_d083_closeout`.
+- `tests/test_d081_witness_expansion.py` — Trigger F/G permitted-list
+  extended to include `testimony.py`. Strictly narrower exemption than
+  `belief.py` (key-presence read only, no `read_belief_inputs`).
+- `D083_SPEC_DRAFT.md` — Appendix G `closeout-fix-2` entry.
+- `DECISIONS.md` — closeout-fix-2 verification block + generalizable
+  rule 11 (cross-system whole-component write collisions).
+
+### Test reference (post-closeout-fix-2)
+
+```
+D083 unit:    79 passed, ~2s isolated  (77 prior + 2 closeout-fix-2 tests)
+D082 unit:    52 passed, ~1s isolated  (no regression)
+default tier: 653 passed, 23 deselected, 51.10s
+D079 harness: verdicts unchanged — 2/3 EMERGENT → MET (verbatim baseline)
+slow tier:    RERUN STILL PENDING (push gate)
+```
+
+### Trigger watch (post-closeout-fix-2)
+
+- Trigger D083-H verdict drift: NONE. Harness 2/3 EMERGENT verbatim.
+- Trigger D083-B/C: still structural — `consumes=frozenset()`,
+  `writes={BeliefIndex}`.
+- Trigger D083-N (settlement_query reads): PASS.
+- Trigger D083-M (NEW, locked under closeout-fix-2): if
+  `PerceptionSystem` is ever extended to write WitnessRecords for
+  kinds outside `PHASE_4_D081_WITNESSED_KINDS`, revisit listener-busy
+  predicate (over-skip risk Codex flagged).
+- D081 Trigger F/G: permitted-list extension granted with explicit
+  rationale (key-presence read only, no content access).
+
+### Open Problems / Next Session Should
+
+1. **Push gate**: slow-tier `pytest -m slow tests/` rerun-before-push is
+   STILL PENDING. Run before any push.
+2. **Commit closeout-fix-2** as a separate commit on top of `a1e162f`:
+   testimony.py + two new tests + D081 permitted-list extension +
+   D083_SPEC_DRAFT.md Appendix G + DECISIONS.md verification block +
+   this HANDOFF addendum. Suggested message:
+   `D083 closeout-fix-2 — listener-busy gate prevents cross-system BeliefIndex clobber`.
+3. **D084 implementation gate**: still BLOCKED. Two gates remain
+   (closeout-fix-2 commit landed + slow-tier rerun-before-push).
+4. After both gates pass, D084 implementation may begin per
+   `D084_SPEC_DRAFT.md` v1.4-3 (untracked, GREEN-LIT).

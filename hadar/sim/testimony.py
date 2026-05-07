@@ -42,7 +42,7 @@ from .belief import (
     TESTIMONY_SECOND_HAND_QUOTA,
     prune_belief_index,
 )
-from .components import Position, Vitality
+from .components import Position, Vitality, WitnessLog
 from .perception_system import (
     D081_FAMILY_BY_KIND,
     D081_FAMILY_QUOTAS,
@@ -164,7 +164,9 @@ class TestimonySystem(System):
 
     # Listener perception cap deliberately NOT included in reads (D083 v3
     # blocker-5 — pure Chebyshev predicate, no per-observer radius).
-    reads = frozenset({Position, Vitality, BeliefIndex})
+    # WitnessLog added by D083 closeout-fix-2: listener-busy gate reads
+    # WitnessLog to detect pending first-hand formation (no ledger deref).
+    reads = frozenset({Position, Vitality, BeliefIndex, WitnessLog})
     writes = frozenset({BeliefIndex})
     emits = frozenset()
     # No ledger deref. Copies BeliefRecord fields from speaker.
@@ -211,6 +213,44 @@ class TestimonySystem(System):
         # Sort agents by handle.id for deterministic iteration.
         agents.sort(key=lambda t: (t[0].id, t[0].generation))
 
+        # D083 closeout-fix-2: listener-busy gate. Skip any listener whose
+        # WitnessLog has at least one record whose first-hand BeliefKey
+        # (about_event_id, interpretation_version=0) is NOT already present
+        # in the listener's first-hand BeliefIndex slice — that listener
+        # has pending first-hand formation queued in BeliefFormationSystem
+        # this same BOOKKEEPING phase. Both systems would otherwise emit
+        # whole-component UpdateComponent / AddComponent on BeliefIndex
+        # against the same phase-start snapshot; the later commit
+        # (TestimonySystem, registered after BFS) clobbers BFS's new
+        # first-hand record (or raises ComponentAlreadyPresentError when
+        # the listener has no prior BeliefIndex). Predicate mirrors BFS's
+        # firing condition exactly without ledger access — preserves
+        # `consumes = frozenset()` and the AST guard. Listener-busy
+        # resolves the next tick once BFS's first-hand record commits
+        # (key now present, predicate clears, testimony resumes).
+        # Documented over-skip risk: a WitnessLog record whose ledger
+        # event kind falls outside PHASE_4_D081_WITNESSED_KINDS would
+        # never become first-hand and would block testimony indefinitely.
+        # PerceptionSystem currently writes only kinds in
+        # PHASE_4_D081_WITNESSED_KINDS so the risk is theoretical for v1.
+        busy_listeners: set[EntityHandle] = set()
+        for handle, _pos, _vit in agents:
+            wlog = ctx.world.get_component(handle, WitnessLog)
+            if wlog is None or not wlog.records:
+                continue
+            bidx = ctx.world.get_component(handle, BeliefIndex)
+            first_hand_keys: set[tuple[int, int]] = set()
+            if bidx is not None:
+                for br in bidx.records:
+                    if br.source_class == SOURCE_CLASS_FIRST_HAND:
+                        first_hand_keys.add(
+                            (br.about_event_id, br.interpretation_version)
+                        )
+            for r in wlog.records:
+                if (r.event_id, 0) not in first_hand_keys:
+                    busy_listeners.add(handle)
+                    break
+
         # Build per-listener pending insertions (de-dupe across speakers
         # at insertion time) and per-listener current index snapshot.
         # Pending key: (about_event_id, interpretation_version). Lowest-handle
@@ -234,6 +274,8 @@ class TestimonySystem(System):
             for listener, ls_pos, ls_vit in agents:
                 if insertions_this_speaker >= self.max_insertions:
                     break
+                if listener in busy_listeners:
+                    continue
                 if not _contact(
                     speaker, sp_pos, sp_vit,
                     listener, ls_pos, ls_vit,

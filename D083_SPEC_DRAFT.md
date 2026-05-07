@@ -1257,4 +1257,123 @@ GREEN; these are watchpoints for the impl session.
 
 ---
 
-*End of D083 SPEC DRAFT v3.*
+## Appendix G: Post-ship closeout fixes
+
+This appendix records narrow corrections applied AFTER the v3 spec was
+GREEN-LIT and after the initial D083 ship commit. Each fix preserves the
+locked v3 contracts; it does not constitute a new D-decision (per Codex
+stress-test recorded in DECISIONS.md). Every entry lists: the bug, the
+contract surface affected, and the fix predicate.
+
+### closeout-fix-1 — singleton enforcement at TickScheduler.register()
+
+Bug discovered post-ship-1: the `assert_singleton_testimony_system()`
+helper was correct but never invoked at production registration. A
+caller could `sched.register(TestimonySystem())` twice and the
+scheduler would accept both, then the whole-component
+`UpdateComponent(BeliefIndex)` writes from each instance would clobber.
+
+Fix: generic `System.validate_registration(existing_systems)` hook
+called from `TickScheduler.register` after `validate_contract`.
+Default no-op for compatibility. `TestimonySystem.validate_registration`
+overrides to call `assert_singleton_testimony_system([*existing, self])`,
+catching same-class AND subclass duplicates via `isinstance()`.
+
+Contract preserved: singleton-system invariant; whole-component
+write-collision invariant (this surface only).
+
+### closeout-fix-2 — listener-busy gate (cross-system clobber)
+
+Bug discovered post-ship-2: same hazard as closeout-fix-1, different
+surface. `BeliefFormationSystem` and `TestimonySystem` both run in
+BOOKKEEPING and both emit whole-component `UpdateComponent(BeliefIndex)`
+on the SAME listener when:
+1. listener has a prior-tick-committed `WitnessLog` record that BFS
+   will form into first-hand BeliefRecord this tick, AND
+2. listener has an in-range speaker with a transmittable first-hand
+   belief that TestimonySystem will turn into a second-hand record.
+
+Both reads run against the phase-start snapshot (per the locked engine
+phase-commit semantics in `tick.py::_run_phase`); the later commit
+(TestimonySystem, registered after BFS) clobbers BFS's first-hand
+write — or raises `ComponentAlreadyPresentError` on a fresh listener
+where both systems return `AddComponent`.
+
+Singleton guard does NOT catch this: it bounds duplicate
+TestimonySystem instances, not cross-system collisions on the same
+component.
+
+Fix predicate (system-local listener-busy gate, per Codex GREEN-LIGHT
+on thread `019e022f-b2b7-79b1-9628-39adf9997bfe`):
+
+> A listener is "busy" this BOOKKEEPING phase if its `WitnessLog`
+> contains at least one record whose first-hand BeliefKey
+> `(observer, event_id, interpretation_version=0)` is NOT already
+> present in the listener's first-hand `BeliefIndex` slice.
+> `TestimonySystem` skips busy listeners. The listener resumes
+> receiving testimony the next tick once BFS commits its first-hand
+> record (key now present, predicate clears).
+
+The predicate mirrors BFS's firing condition exactly without ledger
+access:
+- BFS skips `WitnessRecord r` if a first-hand record at `(observer,
+  r.event_id, 0)` already exists. Otherwise BFS calls
+  `read_belief_inputs(world, r)` — a ledger dereference — and forms
+  first-hand if `inputs.kind in PHASE_4_D081_WITNESSED_KINDS`.
+- TestimonySystem CANNOT call `read_belief_inputs` (its `consumes =
+  frozenset()` is AST-guarded; ledger deref forbidden in this layer).
+  The listener-busy gate is therefore the strictest non-ledger-
+  dereferencing predicate that matches BFS firing.
+
+**Locked over-skip risk** (Codex stress-test outcome): a `WitnessLog`
+record whose ledger event kind falls outside
+`PHASE_4_D081_WITNESSED_KINDS` would never become first-hand and
+would block testimony for that listener until the record is pruned.
+For v1 the risk is theoretical because `PerceptionSystem` writes
+WitnessRecords ONLY for kinds in `PHASE_4_D081_WITNESSED_KINDS`. If
+`PerceptionSystem` is ever extended to write a wider kind set, this
+appendix entry is the documented re-open trigger (Trigger D083-M):
+revisit the listener-busy predicate.
+
+Contract surface affected:
+1. `TestimonySystem.reads` extended by `WitnessLog` (was `{Position,
+   Vitality, BeliefIndex}`). No new ledger dependency. No new
+   causality reads. No INTENT participation. No D076/D078/D079/D080
+   walk participation.
+2. Trigger F/G permitted-list (D081 AST guard) extended to include
+   `testimony.py`. Strictly narrower exemption than `belief.py`:
+   testimony reads ONLY `WitnessLog.records` event-id keys for write-
+   coordination, never `read_belief_inputs`, never any record content
+   field.
+3. Listener eligibility: a busy listener does NOT receive testimony
+   THIS tick; testimony resumes naturally next tick. The locked
+   "two-tick lag" remains the steady-state guarantee for non-busy
+   listeners; busy listeners experience a one-tick delay beyond steady
+   state. This is intentional, deterministic, and bounded.
+
+Regression contract (added):
+- `test_listener_clobber_first_hand_vs_second_hand_same_tick_d083_closeout`
+  — listener with same-tick BFS first-hand formation + in-range
+  speaker. Asserts: first-hand survives the tick, no
+  `ComponentAlreadyPresentError`, second-hand suppressed by busy gate.
+- `test_listener_receives_testimony_next_tick_after_bfs_completes_d083_closeout`
+  — same setup over two ticks. Asserts: tick T first-hand only;
+  tick T+1 first-hand AND second-hand.
+
+Why NOT a new D-decision (per Codex):
+- No new testimony mechanism.
+- No new causal source.
+- No new ledger dependency.
+- No new phase boundary.
+- Predicate exists solely to preserve the existing v3 contract under
+  locked phase-commit semantics. Therefore: closeout fix, not D-bump.
+
+Ship gate after closeout-fix-2:
+- 79 D083 tests + 52 D082 tests pass.
+- Default suite 653 passed, 23 deselected, ~51s wall.
+- Phase-4 exit-criterion harness verbatim verdict: 2 of 3 EMERGENT.
+- Slow-tier rerun-before-push (`pytest -m slow tests/`) STILL PENDING.
+
+---
+
+*End of D083 SPEC DRAFT v3 (with post-ship closeout fixes).*
