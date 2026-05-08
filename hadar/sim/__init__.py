@@ -275,6 +275,17 @@ from .repair import (
     RepairSystem,
     assert_singleton_repair_system,
 )
+# D085 v1: Site-news. Re-export ONLY the System and the bootstrap helper.
+# SiteNewsLog / SiteNewsRecord / SiteNewsCursor / news_for_site / source-kind
+# constant / anchor constants / resolvers stay submodule-only by design —
+# classifier modules (D076/D078/D079/D080 walks) MUST NOT reach D085 component
+# or query symbols by re-export. AST guards in tests/test_d085_site_news.py
+# enforce. Re-open trigger D085-G fires if classifier code imports anything
+# beyond SiteNewsSystem / bootstrap_site_news.
+from .site_news import (
+    SiteNewsSystem,
+    bootstrap_site_news,
+)
 from .structure_query import (
     effective_storage_protection,
     granaries_for_settlement,
@@ -566,4 +577,6 @@ __all__ = [
     "RepairProgress",
     "RepairSystem",
     "assert_singleton_repair_system",
+    "SiteNewsSystem",
+    "bootstrap_site_news",
 ]

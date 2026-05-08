@@ -5547,3 +5547,299 @@ regression evidence.
 
 ---
 
+## 2026-05-07 — D085: Site-news v0 — site-anchored objective record/index, intra-site, bounded source-kind set, no causal-walk inclusion
+
+D085 SHIPPED + CLOSED — Codex GREEN-LIGHT on `D085_SPEC_DRAFT.md`
+v1.0 (AMEND verdict, 4 blockers applied) + v1.1 (post spec-review
+pass, 5 additional blockers B1-B5 applied). First place-axis
+narrative observer in phase 4. Aggregates physical-history events
+from D068 / D070 / D071 / D072 / D084 producers + D062 lifecycle
+into a per-settlement `SiteNewsLog` index. Strictly objective: no
+observer-relative interpretation; orthogonal to creature-axis
+chain D081 / D082 / D083. `emits = frozenset()` — adds zero new
+ledger event kinds. NEVER enters D076 / D078 / D079 / D080 causal
+walks (Trigger D085-G + AST guards).
+
+- Module: `hadar/sim/site_news.py` (NEW)
+  - `SiteNewsRecord` (frozen dataclass, 4 fields): `event_id`,
+    `event_kind`, `recorded_at_tick`, `anchor`. Index entry only;
+    deref via the ledger by event id. Field set locked — D085-P
+    trigger fires on extension.
+  - `SiteNewsLog` (frozen dataclass): `records: tuple[SiteNewsRecord,
+    ...]`. Hosted only on entities carrying `SettlementIdentity` +
+    `SettlementLifecycle`. Persists through `SettlementStatus.
+    ABANDONED` for narrative archaeology.
+  - `SiteNewsCursor` (frozen dataclass): `last_event_id_seen: int`.
+    Singleton component on a dedicated cursor host entity created
+    via `bootstrap_site_news`. Monotone non-decreasing. NOT a
+    `World.resource` (would bypass phase-commit invariant).
+  - `SiteNewsSystem(System)`:
+    - `phase = Phase.BOOKKEEPING`.
+    - `reads = {SettlementIdentity, SettlementLifecycle, SiteNewsLog,
+      SiteNewsCursor, PartOfSettlement, RaidCohort}`.
+    - `writes = {SiteNewsLog, SiteNewsCursor}`.
+    - `emits = frozenset()`.
+    - `consumes = SITE_NEWS_SOURCE_KINDS`.
+    - `validate_registration` enforces singleton via `isinstance()`
+      (catches subclasses; mirrors D083 / D084).
+    - Ingestion: scan ledger event ids `(last_seen+1 ..
+      visible_max_id)` at BOOKKEEPING phase-start; dispatch per kind
+      via `SITE_RESOLVER` table; route all payload handles through
+      `_coerce_handle`; emit per-site UpdateComponent /
+      AddComponent + cursor-advance UpdateComponent.
+  - `bootstrap_site_news(world)` helper: creates the cursor host
+    entity, raises `SystemContractError` on double-bootstrap. MUST
+    be called once at world setup before any tick that runs
+    `SiteNewsSystem`.
+  - Anchor enum-strings: `ANCHOR_STRUCTURE`, `ANCHOR_RAID_LOCAL`,
+    `ANCHOR_MEMBERSHIP`, `ANCHOR_LIFECYCLE`, `ANCHOR_MORTALITY`.
+  - `_coerce_handle(world, value)` (module-private): accepts
+    tuple-form `(id, generation)` OR raw `EntityHandle`. Returns
+    live handle or `None`. Defends against destroyed / stale-
+    generation entities. ALL resolvers route through it.
+
+- Source-kind allowlist v1 (locked, `SITE_NEWS_SOURCE_KINDS`):
+  - `structure_destroyed` (D068/D072 burn) — anchor STRUCTURE
+  - `structure_repair_started` (D084) — anchor STRUCTURE
+  - `structure_repaired` (D084) — anchor STRUCTURE
+  - `raid_initiated` (D072 ACTION) — anchor RAID_LOCAL, BOTH sites
+  - `raid_concluded` (D072 BOOKKEEPING, T+1 lag) — anchor RAID_LOCAL,
+    BOTH sites via `RaidCohort.origin/target_settlement`
+  - `absorbed` (D070 RESOLUTION) — anchor MEMBERSHIP, BOTH sites
+  - `settlement_founded` (D071 RESOLUTION) — anchor LIFECYCLE
+  - `settlement_abandoned` (D062 ACTION) — anchor LIFECYCLE
+  - `died` (RESOLUTION) — anchor MORTALITY, residency-gated via
+    `payload['was_resident_of']`
+  EXCLUDED: `wounded` (B3 — payload lacks `was_resident_of`,
+  deferred under D085-U). All D080 `faction_*` events. All D078
+  `supply_*` events. `reaction_cap_hit`, `born`, `ate`,
+  `forage_extracted`, `hunger_critical`, `rationing_failed`.
+
+- Per-kind site-resolution dispatch (`SITE_RESOLVER`, locked):
+  - structure events: `subject -> PartOfSettlement.settlement`.
+  - `raid_initiated`: payload `origin_settlement` /
+    `target_settlement` are `(id, generation)` tuples.
+  - `raid_concluded`: actor=cohort_handle, deref `RaidCohort.
+    origin_settlement` / `.target_settlement` (raw EntityHandle).
+    Cohort persists at `stage="concluded"` per RaidReturnSystem
+    (verified at raid_system.py:541-544); defensive `if cohort is
+    None` kept against future destruction policy.
+  - `absorbed`: payload `origin_site_id` / `destination_site_id`
+    are tuples.
+  - `settlement_founded`: payload `site_id` is raw EntityHandle
+    (Ref-resolved at LinkedAction commit per tick.py:476).
+  - `settlement_abandoned`: actor IS the site entity.
+  - `died`: payload `was_resident_of` is raw EntityHandle (D069
+    snapshot-before-destroy contract).
+  Per-kind dispatch is mandatory — coordinate-proximity rules are
+  dishonest. D085-O trigger fires if dispatch shape changes.
+
+- Heterogeneous lag (BLOCKER 1):
+  - ACTION / RESOLUTION / REACTION events recorded same-tick.
+  - BOOKKEEPING events (currently only `raid_concluded`) recorded
+    T+1 because `_run_phase` collects all `run()` snapshots BEFORE
+    any commits — peer-BOOKKEEPING events are not in the ledger
+    prefix at SiteNewsSystem's `run()` call.
+  - Cursor advance prevents re-recording.
+
+- Pruning: max-records cap = 64 per site (mirrors D081
+  `DEFAULT_MAX_RECORDS_PER_OBSERVER`). Drop-oldest-first by
+  `(recorded_at_tick, event_id)`. NO tick-age window (records
+  persist as long as cap allows). NO class hierarchy (all records
+  objective place-axis).
+
+- `hadar/sim/site_news_query.py` (NEW): `news_for_site(world, site,
+  *, since_tick=None, kind_filter=None) -> tuple[SiteNewsRecord,
+  ...]`. Read-only convenience over `SiteNewsLog.records`.
+
+- `hadar/sim/__init__.py` re-export surface (B5 amendment): ONLY
+  `SiteNewsSystem` + `bootstrap_site_news`. `SiteNewsLog`,
+  `SiteNewsRecord`, `SiteNewsCursor`, `news_for_site`,
+  `SITE_NEWS_SOURCE_KINDS`, `SITE_NEWS_ANCHORS`, anchor constants,
+  `_coerce_handle`, resolvers, `SITE_RESOLVER` stay submodule-only.
+  AST guard test `test_sim_init_re_export_audit` enforces.
+
+- `tools/run_phase4_exit_criterion.py`: `SiteNewsSystem` registered
+  in BOOKKEEPING after `TestimonySystem`. `bootstrap_site_news(world)`
+  called in `run_scenario` AFTER scenario builders complete and
+  initial-regime capture, so cursor entity gets the next free slot
+  after all forage/sites/structures — preserves byte-identical D079
+  baseline (settlement_ids unchanged from pre-D085 baseline).
+
+- `tests/test_d085_site_news.py` — 68 unit tests in ~0.7s call cost,
+  organized by spec §10.1:
+  - 5 cursor monotone invariant
+  - 18 per-kind dispatch (9 kinds × 2 — positive/negative)
+  - 4 heterogeneous lag (BLOCKER 1)
+  - 3 multi-anchor events
+  - 3 payload-shape edges (B2)
+  - 1 cohort persistence regression (B3)
+  - 3 bootstrap helper (B4)
+  - 2 lifecycle persistence
+  - 5 pruning
+  - 3 singleton enforcement
+  - 8 honesty / contract
+  - 5 AST guards (B5 re-export audit)
+  - 2 player-not-privileged
+  - 3 determinism
+  - 1 wounded explicit exclusion
+  - 2 D080 / D078 explicit exclusion
+
+- Allowlist extension: D083's
+  `test_ledger_get_allowlisted_in_sim` extended to include
+  `site_news.py` (D085 §5.4 — sole production path that
+  dereferences ledger by event-id; resolver chain only; no bypass
+  of `_coerce_handle`).
+
+**Test suite (post-D085)**:
+
+```
+D085 unit tests:       68 passed (focused run, ~0.7s)
+D081/D082/D083/D084:   313 passed (no regression)
+default suite:         797 passed (729 prior + 68 D085)
+slow tier:             23 passed (no D085 slow tests added)
+D079 phase-4 harness:  BYTE-IDENTICAL VERBATIM baseline
+                       SUPPLY_CHOKE          EMERGENT     depth=6  settlement_ids=[381, 389]
+                       STRUCTURAL_UNDERSUPPLY EMERGENT    depth=6  settlement_ids=[355, 363]
+                       DISTANT_HAMLET        ENGINEERED  depth=3  settlement_ids=[528]
+                       SUITE VERDICT: 2 of 3 EMERGENT -> phase-4 exit criterion MET
+```
+
+D085 added 68 unit tests + 0 slow-tier tests. SiteNewsSystem
+registered in D079 harness; verdicts byte-identical to locked
+baseline including all settlement_ids and walk metadata.
+
+D085 trigger watch (initial state, all green):
+- D085-A (source-kind extension): NONE.
+- D085-B (`consumes` shape): structural — enumerates allowlist.
+- D085-C (`writes` extension): structural — `{SiteNewsLog,
+  SiteNewsCursor}`.
+- D085-D (`emits` non-empty): PASS — `frozenset()`.
+- D085-E (D080 inclusion): DEFERRED to D086.
+- D085-F (D078 inclusion): EXCLUDED.
+- D085-G (causal-walk inclusion): PASS — AST guards green; no
+  classifier reads SiteNewsLog/Record/Cursor.
+- D085-H (Gate 1 trigger): PASS — no `present_population`
+  import; intra-site only.
+- D085-I (player UI): PASS — autonomous, no notification.
+- D085-J (cross-site propagation): PASS — single-site-anchored
+  records.
+- D085-K (ledger compaction): forward trigger, not active.
+- D085-L (payload snapshot): PASS — index entries only.
+- D085-M (phase placement drift): PASS — `Phase.BOOKKEEPING`
+  locked.
+- D085-N (non-`SettlementIdentity` host): PASS.
+- D085-O (resolver→coordinate drift): PASS — per-kind dispatch
+  table.
+- D085-P (record shape extension): structural lock.
+- D085-Q (cursor semantics change): PASS — global monotone.
+- D085-R (feeds Witness/Belief/Testimony): PASS — no writes to
+  those components.
+- D085-S (INTENT/RNG read): PASS — AST grep clean.
+- D085-T (query API returns ledger payload by default): PASS —
+  returns `SiteNewsRecord` tuples.
+- D085-U (`wounded` re-introduction): PASS — explicit unit-test
+  guard.
+- D085-V (BOOKKEEPING-source w/o lag contract): PASS —
+  `raid_concluded` covered by cursor.
+- D085-W (cursor host moves): PASS — dedicated entity.
+- D085-X (resolver dispatch w/o payload-shape verification): PASS
+  — `_coerce_handle` mandatory.
+- D085-Y (lazy bootstrap): PASS — explicit helper.
+- D085-Z (`_coerce_handle` bypass): PASS — single-source-of-truth
+  in resolvers.
+
+**Generalizable rules promoted under D085**:
+
+1. **Place-axis vs creature-axis is a structural firewall.** A
+   system can record the same ledger event under two distinct
+   indexing axes without violating D035 / D081 / D082 / D083, AS
+   LONG AS each axis preserves its own invariant (creature-axis =
+   observer-relative mask-gated; place-axis = objective place-
+   anchored). The firewall must be named explicitly so future
+   re-opens of one layer do not accidentally collapse the other.
+
+2. **Heterogeneous lag is acceptable when the cause is the
+   engine's commit-order semantics, not the system's design.**
+   `_run_phase` snapshots-then-commits means peer-phase events
+   from the same tick are invisible to a same-phase reader.
+   Systems that read the ledger from a phase that also emits to
+   the ledger MUST either (a) accept a one-tick lag, (b) move to
+   a strictly-later phase, or (c) split into two systems. D085
+   chose (a) for the single BOOKKEEPING-source kind in v1.
+
+3. **Per-kind dispatch is the only honest shape for events with
+   heterogeneous payload contracts.** When event payloads encode
+   the same logical relationship (e.g., "site this event happened
+   at") via different shapes (subject's PartOfSettlement vs
+   payload tuple vs payload raw handle vs actor), a single rule
+   is dishonest. Per-kind dispatch table makes the contract loud.
+   Coordinate-proximity heuristics on top of mixed-shape payloads
+   produce silent drift.
+
+4. **Handle-coercion as a single-source-of-truth helper.** Mixed
+   payload-handle shapes (tuple-form `(id, generation)` from
+   manual emit sites + raw EntityHandle from Ref-resolved emit
+   sites) must funnel through ONE coercion point that defends
+   against destroyed / stale-generation entities. Direct payload-
+   handle access in resolvers reopens the contract. D085-Z trigger
+   guards.
+
+5. **Bootstrap helpers stay explicit, not lazy.** A system that
+   needs world-level state at run() must REQUIRE a one-time
+   bootstrap call at world setup, not silently auto-create on
+   first run. Auto-create either (a) requires emitting a new
+   event kind (violates `emits = frozenset()` for index-only
+   systems), or (b) couples the system contract to fixture
+   composition silently. Explicit `bootstrap_site_news(world)`
+   is the locked pattern. D085-Y guards.
+
+6. **Singleton component on a dedicated entity, NOT
+   `World.resources`, when the state must advance via the phase-
+   commit pipeline.** `World.set_resource(...)` is direct mutation
+   outside `Command` shape; it bypasses the phase-commit invariant
+   that systems do not mutate world directly. Cursor-as-resource
+   was rejected for D085 under B4. D085-W trigger guards.
+
+7. **Re-export surface as a hard guard, not an after-thought.**
+   When a system MUST be importable for harness registration but
+   its supporting types MUST NOT be importable in classifier
+   code, restrict re-export to the minimum (`SiteNewsSystem` +
+   `bootstrap_site_news` only) and back the restriction with an
+   AST audit test. Blanket re-exports in `__init__.py` defeat
+   AST classifier-import guards.
+
+8. **AST guards on import statements survive substring false-
+   positives only when paired with body-level grep on the
+   classifier itself.** D085's classifier-import test uses
+   `ast.ImportFrom.module` matching; the body-grep test scans the
+   classifier source for restricted symbol names. The two
+   together are necessary because import-level AST alone misses
+   string-literal references and body-grep alone misses aliased
+   imports.
+
+9. **Settlement entity-id assignment is part of the locked D079
+   baseline.** Bootstrap helpers that create entities at world
+   setup MUST be ordered AFTER scenario entity spawns (forage,
+   sites, structures, residents) so that pre-D085 entity-id
+   assignments stay byte-identical. D085 places
+   `bootstrap_site_news(world)` after the builder returns and
+   AFTER initial-regime capture, ensuring cursor entity takes the
+   next free slot without shifting `settlement_ids`.
+
+10. **A single source-kind set MUST equal the dispatch-table key
+    set by construction.** D085 v1 enforces
+    `set(SITE_RESOLVER.keys()) == set(SITE_NEWS_SOURCE_KINDS)` in a
+    test (`test_source_kinds_resolver_keys_match`). A kind in the
+    allowlist without a resolver is unreachable; a resolver
+    without a kind in the allowlist is dead code. Co-locating the
+    constants in the same module surface keeps the contract
+    self-checking.
+
+**HANDOFF.md cross-reference**: 2026-05-07 HANDOFF entry records
+D085 SHIPPED end-to-end with implementation pass details, Codex
+spec-pass v1.0 + v1.1 (post-review) history, test counts, and
+verdict regression evidence.
+
+---
+

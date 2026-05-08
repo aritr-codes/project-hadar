@@ -1,17 +1,27 @@
-# HANDOFF — 2026-05-07 (D084 Construction / Repair v1 SHIPPED + CLOSED)
+# HANDOFF — 2026-05-07 (D085 Site-news v0 SHIPPED + CLOSED)
 
 ## Session Summary
 
-D084 SHIPPED + CLOSED. First producer/mutator milestone after the four-layer
-consumer-only chain (D080 -> D081 -> D082 -> D083). In-place granary repair
-via a per-structure `RepairProgress` accumulator, single-system,
-`Phase.REACTION` subpass-1 self-gated, Shape S1 drain-on-start, Policy A
-same-tick burn -> repair-start, completion requires PRE-EXISTING progress
-(earliest T+1). D068 storage contract preserved verbatim — Option A is
-automatic via existing `status != "ruined"` filter, zero helper changes.
-All five verification gates green: D084 76/76 (1.69s), D081/D082/D083
-169/169 (4.87s), default 729/729 (63.24s), D079 harness 2/3 EMERGENT
-verbatim, slow-tier 23/23 (3:07 — well under 8:00 hard ceiling).
+D085 SHIPPED + CLOSED. First place-axis narrative observer in phase 4.
+SiteNewsSystem aggregates physical-history events from D068 / D070 /
+D071 / D072 / D084 producers + D062 lifecycle into per-settlement
+`SiteNewsLog` indices. Strictly objective place-axis, structurally
+distinct from creature-axis chain D081 / D082 / D083. `emits =
+frozenset()`; zero new ledger event kinds. NEVER enters D076 / D078 /
+D079 / D080 causal walks (Trigger D085-G + AST guards). All five
+verification gates green:
+- D085 unit tests: 68/68 (~0.7s)
+- Prior-D regression: 313/313 (D081 38 + D082 52 + D083 79 + D084 76 + D085 68)
+- Default suite: 797/797 (729 prior + 68 D085)
+- D079 harness: BYTE-IDENTICAL VERBATIM baseline (3 seeds, 3 verdicts,
+  depths, settlement_ids exact match to pre-D085)
+- Slow tier: 23/23 (zero D085 slow-tier additions)
+
+Codex consult `019e0351-2cb5-7291-aee6-6b919dc3f561` (gpt-5.5 high
+reasoning) returned AMEND with 4 blockers + 8 forward triggers + 3
+hidden failure modes. Spec-review pass on the human side added 5 more
+blockers (B1-B5). All 9 blockers applied to `D085_SPEC_DRAFT.md` v1.1
+before implementation.
 
 ## Current State
 
@@ -22,335 +32,352 @@ verbatim, slow-tier 23/23 (3:07 — well under 8:00 hard ceiling).
 **Phase 4 entry gates**:
 - Gate 2 (engine causality): SHIPPED + GREEN. Unchanged.
 - Gate 1 (`present_population` semantics): PARTIAL. Unchanged.
-  D084 verified ZERO Gate-1 dependency — only `labor_force` from
-  `settlement_query` is imported; no `present_population`, no off-site
-  builders, no INTENT cognition. AST import inspection enforced by
-  §10.8 (eight tests).
+  D085 verified ZERO Gate-1 dependency — no `present_population`,
+  no off-site movement, no INTENT cognition. AST guard test
+  `test_no_present_population_import` enforces.
 
 **Phase 4 EXIT criterion (D076, MET via D079)**: Unchanged. Verdicts
-identical to locked baseline with PerceptionSystem +
-BeliefFormationSystem + TestimonySystem + RepairSystem registered in
-D079 harness.
+BYTE-IDENTICAL to locked baseline with PerceptionSystem +
+BeliefFormationSystem + TestimonySystem + RepairSystem +
+SiteNewsSystem registered in D079 harness:
+- SUPPLY_CHOKE          EMERGENT     depth=6  settlement_ids=[381, 389]
+- STRUCTURAL_UNDERSUPPLY EMERGENT    depth=6  settlement_ids=[355, 363]
+- DISTANT_HAMLET        ENGINEERED  depth=3  settlement_ids=[528]
 
-**D084 Construction / Repair v1 (SHIPPED + CLOSED 2026-05-07)**:
+**D085 Site-news v0 (SHIPPED + CLOSED 2026-05-07)**:
 
-- Module: `hadar/sim/repair.py` (NEW)
-  - `RepairProgress` (frozen dataclass, 4 fields locked v1):
-    `accumulated_labor`, `materials_invested`, `started_tick`,
-    `last_accrual_tick`. D084-O trigger fires on extension.
-  - `RepairSystem(System)`:
-    - `phase = Phase.REACTION`, self-gated to `ctx.subpass == 1`
-      (CombatSystem already self-gates `subpass == 0`).
-    - `reads`: 10-type set per v1.4 amendment v1.4-1 (5 helper-
-      transitive types declared honestly: `ResidentOf`, `Vitality`,
-      `Hunger`, `SpeciesTraits`, `Age`).
-    - `writes`: `{Stockpile, Structure, RepairProgress}`.
-    - `emits`: `{"structure_repair_started", "structure_repaired"}`.
-    - `consumes = frozenset()` (no ledger deref; D084-B guard).
-    - `validate_registration` enforces singleton via `isinstance()`
-      (catches subclasses; D083 v3-3 inheritance).
-  - Constants: `LABOR_PER_WORKER_PER_TICK=10`,
-    `MATERIAL_COST_PER_INTEGRITY_TICK=5`, `MIN_LABOR_FOR_REPAIR=1`,
-    `REPAIR_LAPSE_TICKS=5`, `REPAIR_COMPLETION_THRESHOLD=1000`,
-    `GRANARY_RESTORED_INTEGRITY=10000`.
-  - `assert_singleton_repair_system(systems)` — `isinstance()`-based
-    helper, mirrors `assert_singleton_testimony_system`.
+- Module: `hadar/sim/site_news.py` (NEW, 405 lines)
+  - `SiteNewsRecord` (frozen dataclass, 4 fields locked v1):
+    `event_id`, `event_kind`, `recorded_at_tick`, `anchor`. Index
+    entry only, NOT a payload snapshot. D085-P trigger fires on
+    extension.
+  - `SiteNewsLog(records: tuple[SiteNewsRecord, ...])` — hosted
+    only on entities carrying `SettlementIdentity` +
+    `SettlementLifecycle`. Persists through `SettlementStatus.
+    ABANDONED`.
+  - `SiteNewsCursor(last_event_id_seen: int)` — singleton component
+    on dedicated cursor host entity. Monotone non-decreasing.
+  - `SiteNewsSystem(System)`:
+    - `phase = Phase.BOOKKEEPING`.
+    - `reads = {SettlementIdentity, SettlementLifecycle, SiteNewsLog,
+      SiteNewsCursor, PartOfSettlement, RaidCohort}`.
+    - `writes = {SiteNewsLog, SiteNewsCursor}`.
+    - `emits = frozenset()`.
+    - `consumes = SITE_NEWS_SOURCE_KINDS`.
+    - `validate_registration` enforces singleton via `isinstance()`.
+  - Constants: `MAX_RECORDS_PER_SITE = 64` (mirrors D081 cap).
+  - `bootstrap_site_news(world)` — explicit cursor-host entity
+    bootstrap helper. Idempotency-checked. MUST be called once at
+    world setup before any tick that runs SiteNewsSystem.
+  - `_coerce_handle(world, value)` — module-private; accepts
+    tuple-form `(id, generation)` OR raw `EntityHandle`. ALL
+    resolvers route through it (D085-Z guard).
+  - 7 module-private resolver functions: `_resolve_structure`,
+    `_resolve_raid_initiated`, `_resolve_raid_concluded`,
+    `_resolve_absorbed`, `_resolve_founded`, `_resolve_abandoned`,
+    `_resolve_died`. Per-kind dispatch via `SITE_RESOLVER` table.
+  - `assert_singleton_site_news_system(systems)` helper.
+  - Anchor enum-strings: `ANCHOR_STRUCTURE`, `ANCHOR_RAID_LOCAL`,
+    `ANCHOR_MEMBERSHIP`, `ANCHOR_LIFECYCLE`, `ANCHOR_MORTALITY`.
 
-- Branch logic:
-  - Start branch (no pre-existing progress): preconditions
-    `stockpile.quantity >= MATERIAL_COST` AND `len(labor_force) >=
-    MIN_LABOR_FOR_REPAIR` -> atomic LinkedAction (AddComponent
-    RepairProgress + drain + emit `structure_repair_started`).
-    Shape S1: `accumulated_labor=0`, `materials_invested=
-    MATERIAL_COST` at start.
-  - Accrue branch (pre-existing progress): has-labor + has-material
-    -> accrue + drain. Complete (atomic UpdateComponent Structure
-    intact + RemoveComponent RepairProgress + emit
-    `structure_repaired`) iff `accumulated_labor >=
-    REPAIR_COMPLETION_THRESHOLD`. No-labor or no-material -> lapse
-    check `(ctx.tick - last_accrual_tick) >= REPAIR_LAPSE_TICKS`
-    -> RemoveComponent (status stays ruined).
+- Module: `hadar/sim/site_news_query.py` (NEW)
+  - `news_for_site(world, site, *, since_tick=None, kind_filter=None)
+    -> tuple[SiteNewsRecord, ...]`. Read-only.
 
-- D068 storage contract preserved (Option A invariant): no helper
-  changes. `granaries_for_settlement` already filters
-  `status != "ruined"`. Mid-repair stockpile is fully exposed
-  (capacity = 0); intact-after-completion granary contributes full
-  `GranaryStorage.capacity`.
+- Source-kind allowlist v1 (locked):
+  - `structure_destroyed`, `structure_repair_started`,
+    `structure_repaired`, `raid_initiated`, `raid_concluded`,
+    `absorbed`, `settlement_founded`, `settlement_abandoned`, `died`
+  EXCLUDED: `wounded` (B3, D085-U), all D080 `faction_*`, all D078
+  `supply_*`.
 
-- `tools/run_phase4_exit_criterion.py` — RepairSystem registered at
-  REACTION between AbsorptionSystem/FoundingSystem and the rest of
-  the harness pipeline.
+- Heterogeneous lag (BLOCKER 1 resolution):
+  - ACTION / RESOLUTION / REACTION events recorded same-tick.
+  - BOOKKEEPING events (only `raid_concluded` in v1) recorded T+1.
+  - Cursor monotone advance prevents re-recording.
 
-- `tests/test_d084_repair.py` — 76 unit tests in 1.69s, organized
-  by spec §10:
-  - 8 status / capacity hazard (Option A)
-  - 8 RepairProgress lifecycle (start, accrue, lapse, atomic completion)
-  - 6 subpass disjointness with CombatSystem (Policy A)
-  - 10 Stockpile drain (incl. fire-loss + repair-drain ordering)
-  - 5 event emission (incl. empty `direct_causes`, no
-    `structure_repair_lapsed` in v1)
-  - 3 singleton (same-class, subclass-via-isinstance, single-OK)
+- Per-kind site-resolution corrections (BLOCKER 4):
+  - structure events: subject `PartOfSettlement.settlement`.
+  - `raid_initiated`: payload tuples (id, gen) — both sites record.
+  - `raid_concluded`: actor=cohort, deref `RaidCohort.origin/target_settlement`
+    (raw EntityHandle on dataclass). Cohort persists at
+    `stage="concluded"` per RaidReturnSystem.
+  - `absorbed`: payload tuples — both sites record.
+  - `settlement_founded`: payload `site_id` is raw EntityHandle
+    (Ref-resolved at LinkedAction commit per tick.py:476).
+  - `settlement_abandoned`: actor IS the site entity.
+  - `died`: payload `was_resident_of` raw EntityHandle (D069
+    snapshot-before-destroy).
+
+- Cursor placement (BLOCKER 4 / B4): dedicated singleton entity
+  carrying `SiteNewsCursor`. NOT a `World.resource` (would bypass
+  phase-commit invariant). Cursor advance via `UpdateComponent`.
+
+- Re-export surface (B5): `hadar/sim/__init__.py` re-exports ONLY
+  `SiteNewsSystem` + `bootstrap_site_news`. All component / record /
+  cursor / query / resolver / source-kind / anchor symbols stay
+  submodule-only. AST guard `test_sim_init_re_export_audit`
+  enforces.
+
+- Harness registration: `tools/run_phase4_exit_criterion.py`
+  - `SiteNewsSystem` registered in BOOKKEEPING after `TestimonySystem`.
+  - `bootstrap_site_news(world)` called in `run_scenario` AFTER
+    builder returns AND AFTER initial-regime capture, so cursor
+    entity gets the next free slot. Pre-D085 settlement entity-id
+    assignments preserved byte-identical (B4 follow-on; rule 9
+    promoted).
+
+- `tests/test_d085_site_news.py` — 68 unit tests in ~0.7s, organized
+  by spec §10.1:
+  - 5 cursor monotone invariant
+  - 18 per-kind dispatch (9 kinds × 2)
+  - 4 heterogeneous lag (BLOCKER 1)
+  - 3 multi-anchor events
+  - 3 payload-shape edges (B2)
+  - 1 cohort persistence regression (B3)
+  - 3 bootstrap helper (B4)
+  - 2 lifecycle persistence
+  - 5 pruning
+  - 3 singleton enforcement
+  - 8 honesty / contract
+  - 5 AST guards (B5 re-export audit)
   - 2 player-not-privileged
-  - 11 no-Gate-1 / no-belief-coupling guards + honest reads (AST
-    import inspection, contract tests)
-  - 4 D068/D072 helper regression
-  - 4 determinism / regression (incl. AST guard for `ctx.rng`)
-  - 2 no-walk inclusion (harness AST scan)
-  - 6 subpass discipline (empty/active/empty per subpass, no
-    `reaction_cap_hit`, no duplicate emit/drain across subpasses)
-  - 3 same-tick Policy A explicit
-  - 5 completion-timing rule (incl. huge-labor cohort cannot
-    complete on burn tick, earliest-completion = T+1)
+  - 3 determinism
+  - 1 wounded explicit exclusion
+  - 2 D080 / D078 explicit exclusion
 
-**Test suite (post-D084)**:
+- Allowlist extension: D083's `test_ledger_get_allowlisted_in_sim`
+  extended to include `site_news.py` (D085 §5.4 — sole production
+  path that dereferences ledger by event-id; resolver chain only).
+
+**Test suite (post-D085)**:
 
 ```
-D084 unit tests:       76 passed in 1.69s   (focused run)
-D083 unit tests:       79 passed in ~2s     (no regression)
-D082 unit tests:       52 passed in ~1s     (no regression, D082+D083 amendments held)
-D081 unit tests:       38 passed in ~2s     (no regression)
-default suite:         729 passed, 23 deselected, 63.24s
-slow tier:             23 passed, 729 deselected, 187.35s (3:07)
-D079 phase-4 harness:  SUPPLY_CHOKE          EMERGENT     depth=6
-                       STRUCTURAL_UNDERSUPPLY EMERGENT    depth=6
-                       DISTANT_HAMLET        ENGINEERED  depth=3
+D085 unit tests:       68 passed (~0.7s focused run)
+D081 unit tests:       38 passed (no regression)
+D082 unit tests:       52 passed (no regression)
+D083 unit tests:       79 passed (no regression)
+D084 unit tests:       76 passed (no regression)
+default suite:         797 passed
+slow tier:             23 passed
+D079 phase-4 harness:  BYTE-IDENTICAL VERBATIM baseline
+                       SUPPLY_CHOKE          EMERGENT     depth=6  ids=[381, 389]
+                       STRUCTURAL_UNDERSUPPLY EMERGENT    depth=6  ids=[355, 363]
+                       DISTANT_HAMLET        ENGINEERED  depth=3  ids=[528]
                        SUITE VERDICT: 2 of 3 EMERGENT -> phase-4 exit criterion MET
 ```
 
-D084 added 76 unit tests + 0 slow-tier tests (D079 harness regression
-only). RepairSystem registered in harness for regression evidence;
-verdicts unchanged. `hadar/sim/repair.py` is the new production
-module; no other production file modified except `hadar/sim/__init__.py`
-exports + `tools/run_phase4_exit_criterion.py` registration. Spec at
-`D084_SPEC_DRAFT.md` v1.4-3 + DECISIONS.md D084 entry are the
-authoritative contract.
-
-D084 trigger watch:
-- Trigger D084-A (new Structure.status value): NONE.
-- Trigger D084-B/C (consumes / writes shape): structural —
-  `consumes=frozenset()`, `writes={Stockpile, Structure,
-  RepairProgress}`.
-- Trigger D084-D (emits shape): structural — `emits={
-  "structure_repair_started", "structure_repaired"}`.
-- Trigger D084-G (Gate-1 violation): PASS — AST imports clean.
-- Trigger D084-H (D076/D078/D079/D080 verdict drift): NONE.
-- Trigger D084-I (Belief / Witness coupling): PASS.
-- Trigger D084-J (RNG): PASS — AST `ctx.rng` grep clean.
-- Trigger D084-K (causal-walk inclusion): PASS — harness AST scan
-  clean.
-- Trigger D084-L (phase placement drift): NONE — Phase.REACTION
-  locked.
-- Trigger D084-O (RepairProgress field-set extension): NONE.
+D085 trigger watch (post-ship):
+- D085-A through D085-Z (26 triggers): ALL GREEN at ship time.
+- Trigger D079 verdict regression: NONE — byte-identical baseline.
 
 ## Open Problems
 
-1. **Belief substrate quiet under D084** (severity: LOW, no change).
-   D084 is a producer/mutator milestone. It does NOT consume
-   BeliefRecord, does NOT produce events that BeliefFormationSystem
-   ingests (D081 witnessed kinds remain a fixed set). Belief
-   substrate continues operating with two-tick lag from perception
-   to second-hand without D084 interaction.
+1. **Belief substrate quiet under D085** (severity: LOW, no change).
+   D085 is a place-axis observer. It does NOT consume BeliefRecord
+   and does NOT produce events that BeliefFormationSystem ingests.
+   Belief substrate continues operating with two-tick lag from
+   perception to second-hand without D085 interaction.
 
 2. **D080 v1 still has no observer** (severity: LOW, scope:
-   documented). Unchanged. Aggregated site-news layer over
-   `faction_hostility_changed` only is the v2 candidate.
+   documented). Unchanged. D085 v1 EXCLUDES D080 faction events
+   per spec §5.1; observer for `faction_hostility_changed` is a
+   D086 candidate. `faction_grievance_decayed` permanently excluded
+   per D080 honesty lock.
 
-3. **`raid_concluded` and `absorbed` deferred** (D081 carryover, LOW).
-   Unchanged.
+3. **`raid_concluded` and `absorbed` deferred from D081** (carryover,
+   LOW). Unchanged. D085 consumes both directly from objective
+   ledger via the place-axis firewall (rule 1 promoted under D085);
+   no D081 honesty violation.
 
 4. **Gate 1 full D-decision still deferred** (severity: MEDIUM,
-   scope: architectural). Unchanged. Still blocks phase-4 systems
-   intentionally moving residents off-site.
+   scope: architectural). Unchanged. D085 verified Gate-1-clean —
+   intra-site only, no off-site movement, no `present_population`
+   read.
 
 5. **Multi-hop / Rumor v1 deferred** (D083 carryover, LOW).
-   Unchanged.
+   Unchanged. D085 is intra-site; no cross-site propagation.
 
-6. **No fire-event trigger in default-tier or harness fixtures**
-   (severity: LOW, new). RepairSystem fires only on ruined
-   granaries. D079 seeds carry no settlement burns through the
-   pipeline. Repair behavior under sustained burn pressure is
-   covered by 76 unit tests but is NOT exercised in slow-tier
-   simulation. Future raid-pressure smoke (next milestone or
-   phase-4 follow-on) would naturally exercise repair-end-to-end
-   under engine flow.
+6. **No fire-event / D072-burn trigger in D085 default-tier or
+   harness fixtures** (severity: LOW, new). D085 ingests `structure_
+   destroyed` from the allowlist, but D079 seeds carry no settlement
+   burns through the pipeline. Repair/burn cycle exercise via
+   site-news under sustained burn pressure is a phase-4 follow-on
+   smoke candidate.
 
-7. **Phase 4 next-milestone candidates** (post-D084):
+7. **Phase 4 next-milestone candidates** (post-D085):
+   - **Site-news v1 / Faction-events observer (D086 candidate)** —
+     extend SiteNewsSystem `consumes` to include
+     `faction_hostility_changed` (and ONLY that — `faction_grievance_*`
+     stays excluded per D080 honesty lock). Ships with anchor
+     `ANCHOR_FACTION` and per-event resolver. Pure consumer, no
+     producer changes.
+   - **Construction / repair v2** — walls / workshops as additional
+     `Structure.kind` values; per-kind repair via the same
+     RepairSystem branch-on-kind shape (Codex preference).
    - **Repair smoke under sustained burn pressure** — exercise
-     RepairSystem end-to-end in a multi-tick simulation where
-     RAID_PRESSURE seed burns the granary periodically. Validates
-     accrual / lapse / completion under engine flow rather than
-     unit-test fixtures only. Light scope.
-   - **Site-news aggregation v0 over D080** — gives D080 faction
-     events their first observer (aggregated, NOT raw). MUST NOT
-     ingest `faction_grievance_decayed` per D080 honesty lock.
-   - **Rumor v1** — multi-hop testimony with degraded confidence;
-     needs lineage tracking (D083-A trigger gate); future
-     D-decision.
+     RepairSystem + SiteNewsLog end-to-end in a multi-tick
+     simulation where RAID_PRESSURE seed burns the granary
+     periodically.
+   - **Rumor v1 (D083-A trigger)** — multi-hop testimony with
+     degraded confidence; needs lineage redesign D-decision first.
    - **Gate 1 full D-decision** — pure infra unblocking caravans /
      expeditions / scouting / multi-hop supply.
-   - **Construction / repair v2** — walls / workshops as
-     additional `Structure.kind` values; per-kind repair via the
-     same RepairSystem branch-on-kind shape (Codex preference,
-     §12 Q6 on D084 v1).
+   - **Archive / scar system** — distinct from site-news, may emerge
+     as derived view of SiteNewsLog + ruined-Structure entities.
+
    Default to scope consult before commit.
 
 ## Next Session Should
 
-1. **Phase 4 milestone scope consult, sixth pass**. With D084
-   shipped (first producer/mutator), the team has both
-   substrate-and-observer (D080 -> D083) AND world-mutation
+1. **Phase 4 milestone scope consult, seventh pass**. With D085
+   shipped (first place-axis observer), the team has both
+   substrate-and-observer (D080 -> D083 + D085) AND world-mutation
    (D084) primitives in phase 4. Codex consult on whether to:
-   - Pivot to a repair-smoke under sustained burn pressure
-     (light scope, validates D084 in engine flow); OR
-   - Continue producer/mutator work with construction v2
-     (walls / workshops); OR
+   - Pivot to Site-news v1 / D080 observer follow-on (D086);
+   - Pivot to Construction / repair v2 (walls / workshops);
    - Resolve Gate 1 full D-decision before any off-site-activity
-     milestone; OR
-   - Ship Site-news aggregation v0 (consumer of D080 events).
+     milestone; or
+   - Open D083-A lineage redesign for Rumor v1 substrate.
 
    Default to scope consult unless redirected.
 
-2. **Push gate**: D084 commit(s) need to land on `origin/main`
-   after slow-tier rerun-before-push confirmation. Same protocol
-   as D083 (Trigger T amended threshold for default tier; slow-
-   tier hard ceiling 8:00).
+2. **Push gate**: D085 commit(s) need to land on `origin/main`. No
+   slow-tier rerun-before-push needed (slow tier verified at ship
+   time, 23 passed; D085 added zero slow-tier tests).
 
 ## Decisions Made This Session
 
-Logged to DECISIONS.md (2026-05-07 D084 entry):
+Logged to DECISIONS.md (2026-05-07 D085 entry):
 
-- **D084 APPROVED + SHIPPED + CLOSED** — Construction / repair v1:
-  in-place granary repair via per-structure `RepairProgress`
-  accumulator, `Phase.REACTION` subpass-1 self-gated, no Belief /
-  Witness coupling, no causal-walk inclusion.
-- **Shape S1 drain-on-start locked** — `materials_invested =
-  MATERIAL_COST` at start tick; `accumulated_labor=0` at start IS
-  the structural completion-timing guard. Same-tick burn + start
-  cannot complete regardless of any labor or threshold tune.
-- **Policy A same-tick burn -> repair-start locked** — subpass-
-  disjointness is the runtime discharge for shared
-  Structure / Stockpile write surfaces. Policy B (provenance
-  guard) and Policy C (move repair to BOOKKEEPING) rejected by
-  Codex as more expensive.
-- **Pre-existing-RepairProgress completion eligibility** —
-  completion branch reads `world.get_component(...)` and gates on
-  `is None`, NOT on the in-flight accumulator value. Earliest
-  completion = T+1.
-- **Option A capacity-by-status invariant** — D068 helpers
-  unchanged. `granaries_for_settlement` already filters
-  `status != "ruined"`; in-progress repair leaves status at
-  `"ruined"`, capacity flips back to full only on the completion
-  atomic LinkedAction.
-- **Singleton RepairSystem via `isinstance()`** — catches
-  subclasses (D083 v3-3 inheritance). `validate_registration`
-  hook enforces at `TickScheduler.register`.
-- **Five helper-transitive reads declared honestly** —
-  `ResidentOf`, `Vitality`, `Hunger`, `SpeciesTraits`, `Age`
-  declared in `RepairSystem.reads` per v1.4 amendment v1.4-1
-  (D082 closeout reads-honesty discipline lifted to general rule).
-- **Producer events stay outside D076/D078/D079/D080 causal walks**
-  — analog of D080 honesty lock + D083-Q exclusion.
-  `structure_repair_started` / `structure_repaired` are
-  observers' narrative evidence, not collapse-cause inputs.
-  Future inclusion is a NEW D-decision.
-- **8 generalizable rules promoted under D084** (see DECISIONS.md
-  D084 entry); notable additions: drain-on-start over no-drain-on-
-  start; zero-labor-at-start as completion-timing structural
-  guard; pre-existing-progress-only completion check; subpass-
-  disjointness as runtime discharge; helper-transitive read
-  declarations as contract; capacity-as-binary-of-status preserves
-  D068; producer events stay outside causal walks unless
-  explicitly wired; AST-grep guards inspect imports, not raw
-  substrings.
+- **D085 APPROVED + SHIPPED + CLOSED** — Site-news v0: place-axis
+  objective per-settlement index; intra-site only; bounded source-
+  kind allowlist; deref-by-event-id; no causal-walk inclusion.
+- **Cursor as Component on dedicated entity** (B4) — not
+  `World.resource`; advance via `UpdateComponent`; explicit
+  bootstrap helper; D085-W and D085-Y triggers.
+- **Heterogeneous lag locked** (BLOCKER 1) — same-tick for
+  ACTION/RESOLUTION/REACTION events, T+1 for BOOKKEEPING events;
+  cursor monotone discharges; D085-V trigger.
+- **Per-kind site-resolution dispatch table** (BLOCKER 4) —
+  coordinate-proximity rejected; D085-O trigger.
+- **`_coerce_handle` mandatory in resolvers** (B2) — single-source-
+  of-truth for tuple-form vs raw-EntityHandle; D085-Z trigger.
+- **`wounded` excluded v1** (B3) — payload lacks `was_resident_of`;
+  D085-U re-introduction trigger.
+- **Re-export surface restricted** (B5) — only `SiteNewsSystem` +
+  `bootstrap_site_news` in `hadar/sim/__init__.py`; AST audit.
+- **Bootstrap ordering preserves D079 baseline** (post-impl) —
+  cursor entity created AFTER scenario builders complete; pre-D085
+  settlement entity-ids unchanged byte-for-byte.
+- **`consumes` enumerates honestly** — system that dereferences
+  ledger by event-id MUST enumerate the source kinds it filters on.
+  Rule promoted under D085 §5.2.
+
+- **10 generalizable rules promoted under D085** (see DECISIONS.md
+  D085 entry); notable additions: place-axis vs creature-axis
+  structural firewall (rule 1); heterogeneous lag is acceptable
+  when caused by engine commit-order semantics (rule 2); per-kind
+  dispatch over coordinate proximity for mixed-shape payloads (rule
+  3); handle-coercion as single-source-of-truth (rule 4); explicit
+  bootstrap over lazy auto-create (rule 5); singleton component on
+  dedicated entity over `World.resource` for phase-commit-pipeline
+  state (rule 6); restricted re-export surface paired with AST
+  audit (rule 7); AST imports + body-grep are necessary together
+  (rule 8); bootstrap ordering preserves entity-id baselines (rule
+  9); source-kind set ≡ resolver-key set by construction (rule
+  10).
 
 ## Context for Codex
 
-D084 SHIPPED. Construction / repair v1 substrate operational:
+D085 SHIPPED. Site-news v0 substrate operational:
 
-- Ruined granary -> intact granary via per-structure
-  `RepairProgress` accumulator. One-granary-per-settlement
-  first-lock invariant from D068 holds; multi-granary support
-  is forward-compatible (running stockpile remainder tracked
-  per site).
-- `Phase.REACTION` subpass-1 self-gated. CombatSystem owns
-  subpass 0 (burn); RepairSystem owns subpass 1 (repair).
-  Subpass-disjointness IS the runtime discharge for shared
-  Structure / Stockpile write surfaces.
-- Shape S1 drain-on-start: MATERIAL_COST drained on start tick;
-  `accumulated_labor=0` at start IS the structural completion-
-  timing guard. Same-tick burn + start cannot complete regardless
-  of labor cohort size.
-- Pre-existing-progress completion eligibility: completion
-  branches on `world.get_component(...) is None`, NOT in-flight
-  accumulator. Earliest completion = T+1.
-- D068 storage contract preserved verbatim — Option A invariant
-  is automatic via existing `status != "ruined"` filter. NO
-  helper changes.
-- Producer events `structure_repair_started` /
-  `structure_repaired` carry `direct_causes=()` empty in v1.
-  Explicitly excluded from D076/D078/D079/D080 causal walks.
-- `consumes = frozenset()` — no ledger deref. Repair never reads
-  Belief / Witness state. AST import inspection enforces.
-- Singleton enforced via `isinstance()` at registration.
+- Per-settlement `SiteNewsLog` index of physical-history events,
+  hosted on entities carrying `SettlementIdentity` +
+  `SettlementLifecycle`. Persists through ABANDONED status.
+- `SiteNewsSystem` at BOOKKEEPING ingests via global
+  `SiteNewsCursor` on a dedicated cursor host entity. Cursor
+  monotone advance prevents re-recording across ticks.
+- 9-kind allowlist; per-kind dispatch table; `_coerce_handle`
+  unifies tuple-form and raw-handle payload shapes.
+- Heterogeneous lag locked: ACTION/RESOLUTION/REACTION same-tick;
+  BOOKKEEPING (only `raid_concluded` in v1) recorded T+1 because
+  `_run_phase` snapshots-then-commits hides peer-phase events from
+  same-phase readers.
+- `emits = frozenset()` — adds zero new ledger event kinds.
+  Producer events stay outside D076/D078/D079/D080 causal walks
+  per spec §9; AST guards enforce.
+- D085-Z (resolver bypass of `_coerce_handle`) and D085-W (cursor
+  host placement drift) are the two most load-bearing forward
+  triggers — preserve them when consulting on D086 / Site-news v1.
+- D079 verdicts BYTE-IDENTICAL to pre-D085 baseline including
+  settlement_ids, walk metadata, and depth values. Bootstrap
+  ordering (after builder, after initial-regime capture) is the
+  rule that preserves it (rule 9 promoted).
 
-The producer/mutator milestone pattern (D084 first user) breaks
-cleanly from the consumer-only chain (D080 -> D083): instead of
-adding an observer/interpreter layer over existing events, D084
-adds a NEW state-change pathway with NEW events. D079 verdicts
-remain verbatim because the new events are NOT in any walk and
-the seeds carry no burns through the pipeline.
+The place-axis vs creature-axis firewall (rule 1) is the most
+transferable insight: a single ledger event can be indexed under
+two distinct axes WITHOUT collapsing observer-relative invariants,
+as long as each axis preserves its own contract. This unlocks
+future D086 / D087 observers that index along yet other axes
+(faction-axis, region-axis) without re-litigating D081/D082/D083.
 
-D084's "drain-on-start over no-drain-on-start" rule and "pre-
-existing-progress-only completion check" rule should be lifted
-to project-wide review checklist for any future per-tick
-accumulator system that has both same-tick start and same-tick
-completion paths.
-
-## Test suite reference (post-D084)
+## Test suite reference (post-D085)
 
 ```
-D084 unit:    76 passed in 1.69s   (focused run)
-D083 unit:    79 passed in ~2s     (no regression)
-D082 unit:    52 passed in ~1s     (no regression)
-D081 unit:    38 passed in ~2s     (no regression)
-default tier: 729 passed, 23 deselected, 63.24s
-              warm-cache local readings: 63s
-              Trigger T amended threshold: 3:00 warm-cache local
+D085 unit:    68 passed in ~0.7s
+D084 unit:    76 passed (no regression)
+D083 unit:    79 passed (no regression)
+D082 unit:    52 passed (no regression)
+D081 unit:    38 passed (no regression)
+default tier: 797 passed
+              warm-cache local readings: ~65s
               hard ceiling: 8:00 (CLAUDE.md)
-slow tier:    23 passed, 729 deselected, 187.35s (3:07)
+slow tier:    23 passed (no D085 additions)
               well under 8:00 hard ceiling
-D079 harness: verdicts unchanged — 2/3 EMERGENT -> MET (verbatim baseline)
-              SUPPLY_CHOKE EMERGENT depth=6
-              STRUCTURAL_UNDERSUPPLY EMERGENT depth=6
-              DISTANT_HAMLET ENGINEERED depth=3
+D079 harness: BYTE-IDENTICAL VERBATIM
+              SUPPLY_CHOKE EMERGENT depth=6 ids=[381, 389]
+              STRUCTURAL_UNDERSUPPLY EMERGENT depth=6 ids=[355, 363]
+              DISTANT_HAMLET ENGINEERED depth=3 ids=[528]
+              SUITE: 2/3 EMERGENT -> MET (verbatim baseline)
 ```
 
-D084 added 76 unit tests + 0 slow-tier tests. RepairSystem
+D085 added 68 unit tests + 0 slow-tier tests. SiteNewsSystem
 registered in D079 harness for regression evidence; verdicts
-unchanged. `hadar/sim/repair.py` is the new production module;
-spec at `D084_SPEC_DRAFT.md` v1.4-3 + DECISIONS.md D084 entry are
-the authoritative contract.
+unchanged; `hadar/sim/site_news.py` and `hadar/sim/site_news_query.py`
+are the new production modules; spec at `D085_SPEC_DRAFT.md` v1.1 +
+DECISIONS.md D085 entry are the authoritative contract.
 
 ## Files changed this session
 
-- `hadar/sim/repair.py` — NEW (RepairProgress, RepairSystem, 6
-  constants, singleton helper)
-- `hadar/sim/__init__.py` — exports added (9 D084 surface symbols)
-- `tools/run_phase4_exit_criterion.py` — `RepairSystem` import +
-  registration
-- `tests/test_d084_repair.py` — NEW (76 unit tests)
-- `DECISIONS.md` — D084 entry appended
+- `hadar/sim/site_news.py` — NEW (SiteNewsRecord, SiteNewsLog,
+  SiteNewsCursor, SiteNewsSystem, 7 resolvers, _coerce_handle,
+  bootstrap_site_news, assert_singleton_site_news_system,
+  source-kind constant, anchor constants, MAX_RECORDS_PER_SITE,
+  SITE_RESOLVER table)
+- `hadar/sim/site_news_query.py` — NEW (`news_for_site`)
+- `hadar/sim/__init__.py` — re-export `SiteNewsSystem` +
+  `bootstrap_site_news` only (B5)
+- `tools/run_phase4_exit_criterion.py` — `SiteNewsSystem` import +
+  registration in BOOKKEEPING after TestimonySystem;
+  `bootstrap_site_news(world)` called in `run_scenario` after
+  builder returns and after initial-regime capture (preserves
+  byte-identical baseline)
+- `tests/test_d085_site_news.py` — NEW (68 unit tests)
+- `tests/test_d083_testimony.py` — `test_ledger_get_allowlisted_in_sim`
+  allowed-set extended with `site_news.py` (D085 §5.4 legitimate
+  consumer of ledger.get)
+- `DECISIONS.md` — D085 entry appended (2026-05-07)
 - `HANDOFF.md` — this rewrite
+- `D085_SPEC_DRAFT.md` v1.1 — ship artifact (untracked active spec
+  at session end per ops protocol; fold-in to repo on closeout)
 
-`D084_SPEC_DRAFT.md` v1.4-3 remains untracked active spec at
-session end (per ops protocol — only committed at ship/closeout
-fold-in to a follow-on session).
-
-## Phase 4 sequencing (locked, post-D084)
+## Phase 4 sequencing (locked, post-D085)
 
 1. D080 (faction reputation v1) — SHIPPED 2026-05-05.
 2. D081 (witness expansion v1) — SHIPPED + CLOSED 2026-05-05.
 3. D082 (belief v1 / D036 v0) — SHIPPED + CLOSED 2026-05-05.
 4. D083 (testimony v1 / D037 v1) — SHIPPED + CLOSED 2026-05-06.
 5. D084 (construction / repair v1) — SHIPPED + CLOSED 2026-05-07.
-6. Next milestone TBD pending Codex scope consult (sixth pass).
+6. D085 (site-news v0) — SHIPPED + CLOSED 2026-05-07.
+7. Next milestone TBD pending Codex scope consult (seventh pass).

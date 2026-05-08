@@ -79,6 +79,8 @@ from hadar.sim import (
     Position,
     RepairSystem,
     ResidentOf,
+    SiteNewsSystem,
+    bootstrap_site_news,
     SettlementEmigrationSystem,
     SettlementIdentity,
     SettlementLifecycle,
@@ -328,6 +330,14 @@ def register_phase4_economic_systems(sched: TickScheduler) -> None:
     # within radius=2, so testimony fires zero insertions in the harness;
     # verdicts must remain verbatim to the locked baseline (Trigger D083-H).
     sched.register(TestimonySystem())
+    # D085 — registered for regression evidence. SiteNewsSystem ingests
+    # objective ledger events into a per-site place-axis index at
+    # BOOKKEEPING. `emits = frozenset()`, no new event kinds. Producer-side
+    # records stay outside D076/D078/D079/D080 causal walks per spec §9
+    # (Trigger D085-G). Verdicts MUST remain identical to the locked
+    # baseline. AST guards in tests/test_d085_site_news.py enforce no
+    # restricted-symbol reach into this harness module.
+    sched.register(SiteNewsSystem())
 
 
 # ---------------------------------------------------------------------
@@ -568,6 +578,12 @@ def run_scenario(scenario: Scenario) -> SeedVerdict:
 
     # Capture initial regime BEFORE any tick — "scenario start" predicate.
     initial_regime = settlement_regime(world, B)
+
+    # D085 §11.4: bootstrap cursor host AFTER all scenario entities so
+    # entity-id assignments for forage/sites/structures stay byte-identical
+    # to the pre-D085 baseline. Cursor entity gets the next free slot.
+    # Required before any tick that runs SiteNewsSystem.
+    bootstrap_site_news(world)
 
     sched = TickScheduler(world)
     register_phase4_economic_systems(sched)

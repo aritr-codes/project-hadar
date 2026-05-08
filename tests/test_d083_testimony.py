@@ -1082,7 +1082,12 @@ def test_ledger_get_allowlisted_in_sim():
     allowed = {"belief.py", "perception_system.py", "death.py",
                "predation.py", "raid_system.py", "settlement_system.py",
                "supply.py", "trade.py", "faction.py", "kill_site.py",
-               "metabolism.py", "reproduction.py"}
+               "metabolism.py", "reproduction.py",
+               # D085 v1: SiteNewsSystem dereferences ledger events by id
+               # for per-kind site resolution. Spec §5.4 + §6 — the only
+               # production path is the resolver chain. Re-open trigger
+               # D085-Z fires if any resolver bypasses _coerce_handle.
+               "site_news.py"}
     for path in sim_dir.glob("*.py"):
         if path.name in allowed:
             continue
