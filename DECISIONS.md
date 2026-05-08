@@ -5843,3 +5843,290 @@ verdict regression evidence.
 
 ---
 
+## 2026-05-08 — D086: Site-news v1 — faction-axis observer (`faction_hostility_changed`)
+
+D086 SHIPPED + CLOSED — Codex GREEN-LIGHT on `D086_SPEC_DRAFT.md`
+v1.0 (AMEND verdict — 3 blockers + 4 forward triggers + 3 hidden
+failure modes) + v1.2 (post spec-review pass — 5 additional
+amendments B-R1 through B-R5 applied). FIRST place-axis observer
+extension in phase 4. Discharges D085-E forward trigger ("D080
+inclusion: DEFERRED to D086"). Adds EXACTLY ONE D080 source kind
+(`faction_hostility_changed`) and ONE new anchor (`ANCHOR_FACTION
+= "faction"`) to the D085 SiteNewsSystem allowlist. Strictly
+consumer-only: zero new components, zero new system, zero new
+cursor, zero new bootstrap helper, zero new ledger event kinds,
+zero `__init__.py` re-export changes. NEVER enters D076 / D078 /
+D079 / D080 causal walks (string guard B2 + AST guards inherited
+from D085).
+
+- Module: `hadar/sim/site_news.py` (MODIFIED)
+  - Added `ANCHOR_FACTION: str = "faction"` constant.
+  - `SITE_NEWS_ANCHORS` extended (cardinality 5 → 6).
+  - `SITE_NEWS_SOURCE_KINDS` extended (cardinality 9 → 10) with
+    LITERAL string `"faction_hostility_changed"` per HFM3 (do NOT
+    `from .faction import KIND_HOSTILITY_CHANGED`).
+  - Added `_resolve_faction_hostility_changed(world, ev)`:
+    - Routes `ev.actor` through `_coerce_handle` (D085-Z).
+    - Validates host invariant: actor MUST carry BOTH
+      `SettlementIdentity` AND `SettlementLifecycle` (Codex B1).
+    - Failure path returns `[]` (skip), never raises during normal
+      ingestion.
+    - Reads `ev.actor`, NOT `payload['site']` — actor is canonical
+      ledger DAG handle; payload duplicate is future-drift risk.
+  - Extended `SITE_RESOLVER` dispatch table.
+  - `SiteNewsSystem.consumes` automatically extended (no separate
+    declaration; `consumes = SITE_NEWS_SOURCE_KINDS` shared object
+    per D085 rule 9).
+  - `SiteNewsSystem.reads` UNCHANGED (HFM2 — `SettlementFaction`
+    NOT added; resolver only validates identity/lifecycle).
+  - `SiteNewsSystem.emits = frozenset()` UNCHANGED (D085 invariant).
+  - `SiteNewsSystem.writes` UNCHANGED.
+  - `SiteNewsSystem.phase = Phase.BOOKKEEPING` UNCHANGED.
+
+- Heterogeneous-lag classification (per D085 rule 2):
+  - `faction_hostility_changed` emitter: `FactionMemorySystem` at
+    `Phase.RESOLUTION`. Visible same-tick at BOOKKEEPING per
+    `_run_phase` snapshots-then-commits semantics (RESOLUTION
+    commits before BOOKKEEPING runs in the same `step()` call).
+  - Same-tick lag class (NOT T+1 like `raid_concluded`).
+
+- Site-resolution dispatch (D086 entry, locked):
+  - `faction_hostility_changed`: actor IS the site entity
+    (`faction.py:513`), raw `EntityHandle`. Per Codex Q5 bilateral:
+    one event per affected `SettlementFaction` site; D086 records
+    each at its OWN site only — NO cross-recording from
+    `added`/`removed` faction_id arrays.
+
+- Permanent exclusions v1 (locked, per D080 honesty lock + D086-E):
+  - `faction_grievance_added`, `faction_grievance_refreshed`,
+    `faction_grievance_decayed`, `faction_grievance_resolved`.
+  - Each grievance kind generates O(grievance_count × tick_window)
+    events that bury physical-history records under the shared
+    64-cap. `faction_hostility_changed` is the narrative
+    compression point.
+
+- Pruning policy: shared 64-cap unchanged (Codex B3 ACCEPTED).
+  Faction records compete with structure / raid / membership /
+  lifecycle / mortality records. D086-A trigger covers reopen if
+  RAID_PRESSURE-style scenarios show eviction dominance.
+
+- Future faction-event inclusion criterion (4-clause, locked):
+  Each future D080-or-equivalent admission requires its OWN
+  D-decision satisfying:
+  1. EXPLICIT settlement-site `EntityHandle` in `actor` slot.
+  2. Site verifiable as live + `SettlementIdentity` +
+     `SettlementLifecycle` at resolver-call time.
+  3. MATERIAL inter-settlement state transition (alliance,
+     treaty, war, hostility flip) — NOT per-grievance bookkeeping.
+  4. Does NOT inflate record volume by O(grievance_count ×
+     tick_window).
+
+- D085-E discharge: "D080 inclusion: DEFERRED to D086" →
+  **DISCHARGED v1**: only `faction_hostility_changed` admitted;
+  four grievance kinds permanently excluded under D086-E trigger.
+
+- D086 forward triggers (5 added, locked):
+  - **D086-A**: Per-anchor quota / weighted pruning. Fires if
+    RAID_PRESSURE-style scenarios show faction-anchor records
+    evicting > 25% of physical-history records at the per-site cap.
+  - **D086-B**: Faction-id-only event admission. Fires if any
+    future D080 v2+ event lands without explicit settlement
+    `actor`. Such events MUST be excluded until a site-resolvable
+    contract is added at the emitter.
+  - **D086-C**: `SettlementFaction` host invariant at writer.
+    Fires if `SettlementFaction` becomes attachable to non-
+    settlement entities in production code. Mitigation: enforce
+    at component-add time, not only at D086 resolver time.
+  - **D086-D**: Payload-summary on `SiteNewsRecord`. Fires if
+    narrative consumers demand `added`/`removed`/`new_hostility_set`
+    detail without dereferencing the ledger event. Treated as a
+    separate D-decision (D085-P locks `SiteNewsRecord` field set).
+  - **D086-E**: Grievance-kind admission guard. Fires on any future
+    PR adding any `KIND_GRIEVANCE_*` to `SITE_NEWS_SOURCE_KINDS`.
+    Re-admission requires fresh D-decision satisfying all 4 clauses
+    of the future-inclusion criterion AND demonstrating emergent-
+    narrative justification beyond `faction_hostility_changed`.
+
+- `tests/test_d086_faction_observer.py` (NEW): 21 unit tests in
+  ~0.4s call cost, organized per spec §11:
+  - 2 positive dispatch (§11.1: actor site recording, actor not
+    payload site)
+  - 4 grievance permanent exclusion (§11.2: one per kind)
+  - 2 host invariant enforcement (§11.3 / B1: missing identity,
+    missing lifecycle)
+  - 1 stale handle defense (§11.4)
+  - 1 multi-anchor co-existence (§11.5: faction + raid same tick)
+  - 1 bilateral hostility (§11.6: A and B record their own only)
+  - 1 no-op suppression contract (§11.7)
+  - 1 same-tick RESOLUTION → BOOKKEEPING visibility (§11.8 — uses
+    real `TickScheduler` with stub `_ResolutionFactionEmitter`
+    System at RESOLUTION + `SiteNewsSystem` at BOOKKEEPING)
+  - 1 lifecycle persistence (§11.9: records survive ABANDONED)
+  - 1 shared-cap competition (§11.10 / B3: faction record evicts
+    oldest pre-fill)
+  - 1 resolver-key parity (§11.11: D085 rule 10 invariant re-runs
+    against post-D086 state)
+  - 1 causal-walk string guard (§11.12 / B2: explicit 3-file
+    forbidden list scanned for `"faction_hostility_changed"`)
+  - 1 re-export audit (§11.13: `ANCHOR_FACTION` not in
+    `hadar/sim/__init__.py` re-exports)
+  - 1 HFM3 enforcement (§11.13a: AST `ImportFrom` walk on
+    `site_news.py` rejects `from .faction` imports)
+  - 1 HFM2 enforcement (§11.13b: runtime assertion
+    `SettlementFaction not in SiteNewsSystem().reads`)
+  - 1 D085-E discharge marker (§11.14)
+
+- `tests/test_d085_site_news.py` (MODIFIED): existing
+  `test_faction_events_never_record` SPLIT per HFM1. Renamed to
+  `test_faction_grievance_events_never_record`; the four grievance
+  kinds remain in the never-record set; `faction_hostility_changed`
+  removed from the loop and now covered by §11.1 in the D086 file.
+  D085 test count unchanged at 68.
+
+**Test suite (post-D086)**:
+
+```
+D086 unit tests:       21 passed (focused run, ~0.4s)
+D081 unit tests:       38 passed (no regression)
+D082 unit tests:       52 passed (no regression)
+D083 unit tests:       79 passed (no regression)
+D084 unit tests:       76 passed (no regression)
+D085 unit tests:       68 passed (no regression after split)
+default suite:         818 passed (797 prior + 21 D086)
+slow tier:             23 passed (no D086 slow-tier additions)
+D079 phase-4 harness:  BYTE-IDENTICAL VERBATIM baseline
+                       SUPPLY_CHOKE          EMERGENT     depth=6  settlement_ids=[381, 389]
+                       STRUCTURAL_UNDERSUPPLY EMERGENT    depth=6  settlement_ids=[355, 363]
+                       DISTANT_HAMLET        ENGINEERED  depth=3  settlement_ids=[528]
+                       SUITE VERDICT: 2 of 3 EMERGENT -> phase-4 exit criterion MET
+```
+
+D086 added 21 unit tests + 0 slow-tier tests + 0 production-code
+behavior beyond a single resolver function and three constant
+extensions. Default suite cost delta < 0.5s. SiteNewsSystem
+registration in D079 harness UNCHANGED — same `bootstrap_site_news`
+ordering, same Phase.BOOKKEEPING placement, same byte-identical
+settlement_ids.
+
+D086 trigger watch (initial state, all green):
+- D086-A (per-anchor quota): forward trigger; not active in v1
+  fixtures (no RAID_PRESSURE-style harness in default tier).
+- D086-B (faction-id-only events): structural; no D080 v2 events
+  exist.
+- D086-C (writer-side host invariant): structural; today only
+  fixture/helper paths can attach `SettlementFaction` to non-
+  settlement entities.
+- D086-D (payload summary): forward trigger; D085-P locks record
+  shape.
+- D086-E (grievance-kind admission): PASS — explicit unit-test
+  guard via §11.2 (4 tests, one per kind).
+- D085-E (D080 inclusion deferral): DISCHARGED v1.
+- D085-G (causal-walk inclusion): PASS — body-grep + AST guards
+  + new B2 string guard for `"faction_hostility_changed"` across
+  3 forbidden walker files.
+- D085-Z (resolver bypass of `_coerce_handle`): PASS — new
+  resolver routes through `_coerce_handle`.
+
+**Generalizable rules promoted under D086**:
+
+1. **Consumer-only milestones extend a substrate by allowlist
+   delta + dispatch entry, NOT new types.** When a system already
+   has the right shape (D085 SiteNewsSystem at BOOKKEEPING with
+   per-kind dispatch table + cursor + cap policy), admitting one
+   new source kind is a 4-line production change (constant entry,
+   anchor constant, resolver function, dispatch entry). Reject
+   any temptation to add new components / new system / new cursor
+   / new bootstrap helper for a single-kind addition. Forces
+   honest scope accounting.
+
+2. **Per-source-kind host invariants live in the resolver.** Even
+   when the producer system queries `SettlementFaction` and emits
+   with `actor=site`, the consumer cannot trust that `actor`
+   carries identity/lifecycle — fixture/helper paths can attach
+   the producer's component to a non-settlement entity. Resolver
+   defends by validating BOTH `SettlementIdentity` AND
+   `SettlementLifecycle` after `_coerce_handle`. Skip on failure
+   (return `[]`); never raise in normal ingestion.
+
+3. **Inline literal strings beat cross-module imports for tiny
+   coupling deltas.** When a consumer needs ONE event-kind string
+   from a producer module, inline the literal rather than
+   importing the constant. Rationale: (a) AST classifier-import
+   audits stay clean; (b) cross-module coupling stays at zero
+   for one-string surface; (c) future consumer additions of more
+   kinds don't accidentally promote the import to "we import
+   half of `faction.py`". The literal-vs-constant trade-off
+   inverts at ~3+ kinds — past that, import the constants.
+
+4. **Forbidden-file lists for AST/string guards stay EXPLICIT
+   and CONCRETE, never glob.** B-R1 spec-review amendment:
+   `tools/run_phase4_exit_criterion.py`, `tools/run_exit_criterion.py`,
+   `tools/d079_diagnostic.py` are NAMED individually in the test.
+   A glob like `tools/*.py` would over-trigger on unrelated
+   classifiers (e.g., `tools/wolf_death_classifier.py`). Trade
+   brittleness on file rename for precision against false
+   positives — and update the list explicitly when a new walker
+   is opened.
+
+5. **Trigger labels mean WHAT they say, not WHAT'S NEAR THEM.**
+   B-R2 spec-review amendment: D086-A is per-anchor quota;
+   grievance-kind admission has its OWN trigger D086-E. Initial
+   spec mis-cross-referenced D085-E discharge to D086-A — the
+   trigger LABEL must match its CONTENT. Don't conflate
+   "permanent exclusion" with "per-anchor quota" because both
+   touch faction events. Each forward trigger guards exactly one
+   reopening pattern.
+
+6. **Same-tick visibility across phase boundaries is structural,
+   not coincidental.** RESOLUTION emit visible to BOOKKEEPING in
+   the same `step()` because `_run_phase` runs sequentially in
+   `PHASE_ORDER`; earlier phases commit before later phases
+   snapshot. This contract underpins D086-§11.8 test using a
+   stub `_ResolutionFactionEmitter` System + real `TickScheduler`.
+   Within-phase visibility (BOOKKEEPING reading a peer-BOOKKEEPING
+   emit) does NOT hold — that's why `raid_concluded` (also
+   BOOKKEEPING) carries T+1 lag while `faction_hostility_changed`
+   (RESOLUTION) is same-tick.
+
+7. **Test-count drift between spec and impl is benign when
+   coverage matches.** Spec said 19 D086 tests; implementation
+   landed at 21 (the 2 HFM-enforcement tests in §11.13a/§11.13b
+   added during spec-review pass weren't summed into §11.16
+   originally). Document the drift in DECISIONS, don't backport-
+   edit the spec. Spec is a contract, not a count.
+
+8. **Allowlist extension is the seam where 4-line production
+   change meets 21-test guard surface.** D086 production delta:
+   1 anchor constant + 1 source-kind entry + 1 resolver function
+   + 1 dispatch entry. D086 test surface: 21 tests. The
+   asymmetric ratio is correct — every constant change opens
+   forward triggers (D086-A, B, C, D, E) that need explicit
+   guards now to prevent silent regression later. Don't trim
+   tests because the production change is small.
+
+9. **Prior-D test naming follows axis, not chronology.** D085's
+   `test_faction_events_never_record` was renamed to
+   `test_faction_grievance_events_never_record` under D086 because
+   the test now means "these specific kinds never record" — the
+   renaming names what stays, not what the test originally
+   covered. Future readers of D085 won't trip over an outdated
+   "faction_events" label that includes one admitted kind.
+
+10. **Stub Systems for cross-phase tests are first-class fixtures.**
+    D086 §11.8 test instantiates `_ResolutionFactionEmitter` (a
+    minimal `System` subclass at RESOLUTION emitting one event
+    per `run()`). Mirrors D085 patterns where stub Systems
+    isolate the "what does the scheduler guarantee" question
+    from "what does the producer system actually do." Future
+    cross-phase tests for new source kinds should use the same
+    pattern rather than registering the real producer system
+    (which drags in raid pipelines, grievance state, etc.).
+
+**HANDOFF.md cross-reference**: 2026-05-08 HANDOFF entry records
+D086 SHIPPED end-to-end with implementation pass details, Codex
+spec-pass v1.0 + v1.2 (post-review) history, test counts,
+verdict regression evidence, and post-D085 follow-on milestone
+options.
+
+---
+

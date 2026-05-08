@@ -1,11 +1,17 @@
-"""D085 v1: Site-news v0.
+"""D085 v1 + D086 v1: Site-news with faction-axis observer.
 
 Site-anchored OBJECTIVE record/index of physical-history events at
 settlements. Intra-site only. Bounded source-kind allowlist. NEVER enters
 D076 / D078 / D079 / D080 causal walks.
 
-Authoritative spec: ``D085_SPEC_DRAFT.md`` v1.1 (post Codex consult AMEND
-+ post spec-review pass; Codex thread ``019e0351-2cb5-7291-aee6-6b919dc3f561``).
+Authoritative specs:
+  * D085 — ``D085_SPEC_DRAFT.md`` v1.1 (Codex thread
+    ``019e0351-2cb5-7291-aee6-6b919dc3f561``).
+  * D086 — ``D086_SPEC_DRAFT.md`` v1.2 (Codex thread
+    ``019e05f9-ba41-78f3-911b-d95531da3aad``). Adds the single source-kind
+    ``faction_hostility_changed`` and ``ANCHOR_FACTION`` to the v0
+    surface; everything else unchanged. HFM3: faction event-kind string
+    is INLINED (no ``from .faction import …``).
 
 Key design boundaries (locked):
 
@@ -30,9 +36,11 @@ Key design boundaries (locked):
     All payload handles route through ``_coerce_handle`` for tuple-form
     vs raw-EntityHandle unification.
   * No INTENT / behavior / RNG reads.
-  * No D080 faction events. No D078 supply events. No ``wounded`` in v1
-    (B3 — payload lacks ``was_resident_of``; deferred under trigger
-    D085-U).
+  * No D080 grievance events. No D078 supply events. No ``wounded`` in
+    v1 (B3 — payload lacks ``was_resident_of``; deferred under trigger
+    D085-U). The single D080 admission ``faction_hostility_changed``
+    lands under D086 v1; the four ``faction_grievance_*`` kinds remain
+    permanently excluded under trigger D086-E.
 """
 
 from __future__ import annotations
@@ -64,6 +72,7 @@ ANCHOR_RAID_LOCAL: str = "raid_local"      # raid_initiated / raid_concluded; bo
 ANCHOR_MEMBERSHIP: str = "membership"      # absorbed (origin and destination)
 ANCHOR_LIFECYCLE: str = "lifecycle"        # settlement_founded, settlement_abandoned
 ANCHOR_MORTALITY: str = "mortality"        # died with was_resident_of
+ANCHOR_FACTION: str = "faction"            # D086: faction_hostility_changed (actor=site)
 
 SITE_NEWS_ANCHORS: frozenset[str] = frozenset({
     ANCHOR_STRUCTURE,
@@ -71,6 +80,7 @@ SITE_NEWS_ANCHORS: frozenset[str] = frozenset({
     ANCHOR_MEMBERSHIP,
     ANCHOR_LIFECYCLE,
     ANCHOR_MORTALITY,
+    ANCHOR_FACTION,
 })
 
 
@@ -88,6 +98,9 @@ SITE_NEWS_SOURCE_KINDS: frozenset[str] = frozenset({
     "settlement_founded",         # D071 RESOLUTION
     "settlement_abandoned",       # D062 ACTION (SettlementSubsistenceSystem)
     "died",                       # residency-gated via payload was_resident_of
+    "faction_hostility_changed",  # D086 RESOLUTION; D080 KIND_HOSTILITY_CHANGED
+                                  # (literal string per HFM3 — do NOT import
+                                  # from hadar.sim.faction)
 })
 
 
@@ -333,7 +346,31 @@ def _resolve_died(world, ev: Event) -> list[tuple[EntityHandle, str]]:
     return [(site, ANCHOR_MORTALITY)]
 
 
-# Locked v1 dispatch table.
+def _resolve_faction_hostility_changed(world, ev: Event) -> list[tuple[EntityHandle, str]]:
+    """D086: site-anchored faction hostility shift.
+
+    Actor IS the site (verified at faction.py:513). Per Codex B1, the
+    resolver MUST validate the host invariant: live entity AND
+    ``SettlementIdentity`` AND ``SettlementLifecycle``. Catches dishonest
+    fixture/helper paths where ``SettlementFaction`` is attached to a
+    non-settlement entity (D086-C trigger covers writer-side enforcement).
+
+    Reads ``ev.actor`` rather than ``payload['site']`` because actor is
+    the canonical event-emitter handle in the ledger DAG; the payload
+    duplicate is a future-drift risk. Both equal at emit time per
+    faction.py:513-515.
+    """
+    site = _coerce_handle(world, ev.actor)
+    if site is None:
+        return []
+    if world.get_component(site, SettlementIdentity) is None:
+        return []
+    if world.get_component(site, SettlementLifecycle) is None:
+        return []
+    return [(site, ANCHOR_FACTION)]
+
+
+# Locked dispatch table (D085 v1 + D086 v1).
 SITE_RESOLVER: dict[str, Callable[[object, Event], list[tuple[EntityHandle, str]]]] = {
     "structure_destroyed":       _resolve_structure,
     "structure_repair_started":  _resolve_structure,
@@ -344,6 +381,7 @@ SITE_RESOLVER: dict[str, Callable[[object, Event], list[tuple[EntityHandle, str]
     "settlement_founded":        _resolve_founded,
     "settlement_abandoned":      _resolve_abandoned,
     "died":                      _resolve_died,
+    "faction_hostility_changed": _resolve_faction_hostility_changed,
 }
 
 

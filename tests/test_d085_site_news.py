@@ -1067,13 +1067,17 @@ def test_wounded_event_never_records():
 # ===========================================================================
 
 
-def test_faction_events_never_record():
+def test_faction_grievance_events_never_record():
+    """Honesty lock — the four grievance kinds remain permanently
+    excluded under D086-E. The hostility-change kind moved out of
+    this test in D086 v1 (HFM1) and is covered by
+    `tests/test_d086_faction_observer.py`.
+    """
     world = _build_world()
     bootstrap_site_news(world)
     site = _spawn_site(world, name="A", pos=Position(5, 5))
     for kind in ("faction_grievance_added", "faction_grievance_refreshed",
-                 "faction_grievance_decayed", "faction_grievance_resolved",
-                 "faction_hostility_changed"):
+                 "faction_grievance_decayed", "faction_grievance_resolved"):
         _emit(world, kind=kind, actor=site)
     cmds = _run_site_news(world)
     _apply(world, cmds)
